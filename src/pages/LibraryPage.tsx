@@ -1,13 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { BookOpen, CheckCircle2, Loader2, LogOut, Plus, RefreshCw, X } from 'lucide-react';
-import {
-  fetchBooksWithProgress,
-  loadBookPdfBytes,
-  type BookWithProgress,
-} from '../lib/libraryApi';
+import { BookOpen, Loader2, LogOut, Plus, RefreshCw } from 'lucide-react';
+import { fetchBooksWithProgress, type BookWithProgress } from '../lib/libraryApi';
 import { hasCachedPdf } from '../lib/pdfCache';
-import { formatBytes } from '../lib/storageLimits';
 import { BookCard } from '../components/library/BookCard';
 import { DeleteBookModal } from '../components/library/DeleteBookModal';
 import { EditBookModal } from '../components/library/EditBookModal';
@@ -16,28 +11,20 @@ import { UploadBookModal } from '../components/library/UploadBookModal';
 
 interface LibraryPageProps {
   user: User;
+  onOpenBook: (book: BookWithProgress) => void;
   onSignOut: () => Promise<void>;
 }
 
-interface OpenedBookVerification {
-  book: BookWithProgress;
-  source: 'cache' | 'network';
-  totalPages: number;
-  byteLength: number;
-}
-
-export function LibraryPage({ user, onSignOut }: LibraryPageProps) {
+export function LibraryPage({ user, onOpenBook, onSignOut }: LibraryPageProps) {
   const [books, setBooks] = useState<BookWithProgress[]>([]);
   const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [openingBookId, setOpeningBookId] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
   const [showUpload, setShowUpload] = useState(false);
   const [editingBook, setEditingBook] = useState<BookWithProgress | null>(null);
   const [deletingBook, setDeletingBook] = useState<BookWithProgress | null>(null);
-  const [openedPreview, setOpenedPreview] = useState<OpenedBookVerification | null>(null);
 
   const usedBytes = useMemo(
     () => books.reduce((sum, item) => sum + item.fileSizeBytes, 0),
@@ -89,23 +76,8 @@ export function LibraryPage({ user, onSignOut }: LibraryPageProps) {
     };
   }, [refreshCachedFlags, user.id]);
 
-  async function handleOpenBook(book: BookWithProgress) {
-    setError(null);
-    setOpeningBookId(book.id);
-    try {
-      const loaded = await loadBookPdfBytes({ userId: user.id, book });
-      setCachedIds((prev) => new Set(prev).add(book.id));
-      setOpenedPreview({
-        book,
-        source: loaded.source,
-        totalPages: loaded.totalPages,
-        byteLength: loaded.bytes.byteLength,
-      });
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to open this PDF.');
-    } finally {
-      setOpeningBookId(null);
-    }
+  function handleOpenBook(book: BookWithProgress) {
+    onOpenBook(book);
   }
 
   async function handleSignOut() {
@@ -201,7 +173,7 @@ export function LibraryPage({ user, onSignOut }: LibraryPageProps) {
                 key={book.id}
                 book={book}
                 isCached={cachedIds.has(book.id)}
-                opening={openingBookId === book.id}
+                opening={false}
                 onOpen={handleOpenBook}
                 onEdit={setEditingBook}
                 onDelete={setDeletingBook}
@@ -255,61 +227,6 @@ export function LibraryPage({ user, onSignOut }: LibraryPageProps) {
             setDeletingBook(null);
           }}
         />
-      )}
-
-      {openedPreview && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="opened-book-preview-title"
-        >
-          <div className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-emerald-700">
-                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-                <h2 id="opened-book-preview-title" className="text-lg font-semibold text-[var(--text-primary)]">
-                  Book loaded &amp; ready
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setOpenedPreview(null)}
-                aria-label="Close preview"
-                className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 text-sm">
-              <p className="font-semibold">{openedPreview.book.title}</p>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {openedPreview.book.author || 'Unknown author'} · {openedPreview.totalPages} pages ·{' '}
-                {formatBytes(openedPreview.byteLength)}
-              </p>
-              <p className="pt-1 text-xs font-medium text-[var(--accent-primary)]">
-                {openedPreview.source === 'cache'
-                  ? 'Loaded from local IndexedDB cache (0 network download).'
-                  : 'Downloaded from private Supabase storage and cached locally.'}
-              </p>
-            </div>
-
-            <p className="mt-4 text-xs leading-relaxed text-[var(--text-secondary)]">
-              The realistic page-flip reader, themes, and navigation arrive in Phase 2.
-            </p>
-
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setOpenedPreview(null)}
-                className="rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-medium text-white"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );
