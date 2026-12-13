@@ -63,7 +63,7 @@ npm run build      # Build production bundle into dist/
 1. Push your code to GitHub (`YaswanthKumarMallela01/Dogear`).
 2. In **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git**, select the `Dogear` repository.
 3. Configure build settings:
-   - **Framework preset:** `Vite`
+   - **Framework preset:** `React (Vite)`
    - **Build command:** `npm run build`
    - **Build output directory:** `dist`
 4. Add environment variables under **Settings → Environment variables** (Production & Preview):
