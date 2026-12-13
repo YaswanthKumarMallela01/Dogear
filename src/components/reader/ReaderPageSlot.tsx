@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { renderPdfPageToImageAndText } from '../../lib/pdfEngine';
+import { findMatchingSpanIndices } from '../../lib/speech';
 import type { Highlight, OcrWordBox } from '../../types/domain';
 import { HighlightLayer } from './HighlightLayer';
 import { OcrTextOverlay } from './OcrTextOverlay';
@@ -13,6 +14,7 @@ interface ReaderPageSlotProps {
   highlights?: Highlight[];
   ocrWords?: OcrWordBox[];
   searchQuery?: string;
+  activeSpeechSentence?: string | null;
 }
 
 export function ReaderPageSlot({
@@ -23,6 +25,7 @@ export function ReaderPageSlot({
   highlights = [],
   ocrWords = [],
   searchQuery = '',
+  activeSpeechSentence = null,
 }: ReaderPageSlotProps) {
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const activeUrlRef = useRef<string | null>(null);
@@ -88,19 +91,33 @@ export function ReaderPageSlot({
     };
   }, [isActive, pageNumber, pdfDoc, targetWidth]);
 
-  // Highlight search matches inside native PDF TextLayer spans.
+  // Highlight search matches and active spoken sentence inside native PDF TextLayer spans.
   useEffect(() => {
     const textEl = textLayerRef.current;
     if (!textEl) return;
+    const spans = Array.from(textEl.querySelectorAll<HTMLSpanElement>('span'));
     const q = searchQuery.trim().toLowerCase();
-    for (const span of textEl.querySelectorAll<HTMLSpanElement>('span')) {
+    const speechMatches = activeSpeechSentence
+      ? findMatchingSpanIndices(
+          spans.map((s) => s.textContent ?? ''),
+          activeSpeechSentence,
+        )
+      : new Set<number>();
+
+    spans.forEach((span, idx) => {
       if (q.length >= 2 && (span.textContent ?? '').toLowerCase().includes(q)) {
         span.dataset.searchMatch = 'true';
       } else {
         delete span.dataset.searchMatch;
       }
-    }
-  }, [rendered, searchQuery]);
+
+      if (speechMatches.has(idx)) {
+        span.dataset.speechActive = 'true';
+      } else {
+        delete span.dataset.speechActive;
+      }
+    });
+  }, [activeSpeechSentence, rendered, searchQuery]);
 
   const showArtwork = isActive && rendered !== null && rendered.page === pageNumber;
   const showOcrOverlay = isActive && (!rendered || !rendered.hasTextLayer) && ocrWords.length > 0;
@@ -122,7 +139,13 @@ export function ReaderPageSlot({
 
       <HighlightLayer highlights={highlights} />
       <div ref={textLayerRef} className="textLayer" />
-      {showOcrOverlay && <OcrTextOverlay words={ocrWords} searchQuery={searchQuery} />}
+      {showOcrOverlay && (
+        <OcrTextOverlay
+          words={ocrWords}
+          searchQuery={searchQuery}
+          activeSpeechSentence={activeSpeechSentence}
+        />
+      )}
 
       <span className="pointer-events-none absolute bottom-2 right-3 text-[10px] font-medium text-[var(--text-secondary)] opacity-70">
         {pageNumber}

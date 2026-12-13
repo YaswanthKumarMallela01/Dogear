@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
+  AudioLines,
   Bookmark,
   Highlighter,
   ListTree,
@@ -26,6 +27,7 @@ interface ReaderToolbarProps {
   zoom: number;
   magnifierEnabled: boolean;
   isPageBookmarked: boolean;
+  readAloudOpen?: boolean;
   theme: ReaderTheme;
   soundEnabled: boolean;
   soundVolume: number;
@@ -41,6 +43,7 @@ interface ReaderToolbarProps {
   onZoomReset: () => void;
   onToggleMagnifier: () => void;
   onToggleBookmark: () => void;
+  onToggleReadAloud?: () => void;
   onOpenSidebar: (tab: 'toc' | 'bookmarks' | 'annotations' | 'search') => void;
   onThemeChange: (theme: ReaderTheme) => void;
   onToggleSound: () => void;
@@ -56,6 +59,7 @@ export function ReaderToolbar({
   zoom,
   magnifierEnabled,
   isPageBookmarked,
+  readAloudOpen = false,
   theme,
   soundEnabled,
   soundVolume,
@@ -71,6 +75,7 @@ export function ReaderToolbar({
   onZoomReset,
   onToggleMagnifier,
   onToggleBookmark,
+  onToggleReadAloud,
   onOpenSidebar,
   onThemeChange,
   onToggleSound,
@@ -218,6 +223,23 @@ export function ReaderToolbar({
               aria-hidden="true"
             />
           </button>
+
+          {onToggleReadAloud && (
+            <button
+              type="button"
+              onClick={onToggleReadAloud}
+              aria-pressed={readAloudOpen}
+              aria-label="Read aloud"
+              title="Read aloud"
+              className={`rounded-lg border p-1.5 transition ${
+                readAloudOpen
+                  ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                  : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <AudioLines className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
 
           <button
             type="button"

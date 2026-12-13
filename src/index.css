@@ -163,3 +163,10 @@ body {
   background-color: rgba(250, 204, 21, 0.42);
   border-radius: 2px;
 }
+
+.textLayer span[data-speech-active="true"],
+.ocrTextLayer span[data-speech-active="true"] {
+  background-color: rgba(56, 189, 248, 0.34);
+  border-bottom: 2px solid rgba(2, 132, 199, 0.8);
+  border-radius: 2px;
+}

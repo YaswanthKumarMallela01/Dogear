@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { createBook, type Book as FlipBookInstance } from '@openpageflip/core';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import type { ActiveSpeechState } from '../../hooks/useReadAloud';
 import { isPageInWindow } from '../../lib/pdfEngine';
 import type { Highlight, PageText } from '../../types/domain';
 import { ReaderPageSlot } from './ReaderPageSlot';
@@ -21,6 +22,7 @@ interface FlipBookReaderProps {
   highlightsByPage?: Map<number, Highlight[]>;
   pageTexts?: Map<number, PageText>;
   searchQuery?: string;
+  activeSpeech?: ActiveSpeechState | null;
   onPageChange: (pageNumber: number) => void;
   onFlipSound: () => void;
 }
@@ -34,6 +36,7 @@ export function FlipBookReader({
   highlightsByPage,
   pageTexts,
   searchQuery,
+  activeSpeech,
   onPageChange,
   onFlipSound,
 }: FlipBookReaderProps) {
@@ -220,6 +223,9 @@ export function FlipBookReader({
             highlights={highlightsByPage?.get(pageNumber)}
             ocrWords={pageTexts?.get(pageNumber)?.words}
             searchQuery={searchQuery}
+            activeSpeechSentence={
+              activeSpeech?.pageNumber === pageNumber ? activeSpeech.sentence : null
+            }
           />,
           el,
         );

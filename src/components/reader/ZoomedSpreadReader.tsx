@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ChevronLeft, ChevronRight, Hand } from 'lucide-react';
+import type { ActiveSpeechState } from '../../hooks/useReadAloud';
 import { renderPdfPageToSharpCanvas } from '../../lib/pdfEngine';
+import { findMatchingSpanIndices } from '../../lib/speech';
 import { getVisibleSpreadPages } from '../../lib/zoom';
 import type { Highlight, OcrWordBox, PageText } from '../../types/domain';
 import { HighlightLayer } from './HighlightLayer';
@@ -15,6 +17,7 @@ interface ZoomedPageCanvasProps {
   highlights?: Highlight[];
   ocrWords?: OcrWordBox[];
   searchQuery?: string;
+  activeSpeechSentence?: string | null;
 }
 
 function ZoomedPageCanvas({
@@ -25,6 +28,7 @@ function ZoomedPageCanvas({
   highlights = [],
   ocrWords = [],
   searchQuery = '',
+  activeSpeechSentence = null,
 }: ZoomedPageCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
@@ -72,15 +76,29 @@ function ZoomedPageCanvas({
   useEffect(() => {
     const textEl = textLayerRef.current;
     if (!textEl) return;
+    const spans = Array.from(textEl.querySelectorAll<HTMLSpanElement>('span'));
     const q = searchQuery.trim().toLowerCase();
-    for (const span of textEl.querySelectorAll<HTMLSpanElement>('span')) {
+    const speechMatches = activeSpeechSentence
+      ? findMatchingSpanIndices(
+          spans.map((s) => s.textContent ?? ''),
+          activeSpeechSentence,
+        )
+      : new Set<number>();
+
+    spans.forEach((span, idx) => {
       if (q.length >= 2 && (span.textContent ?? '').toLowerCase().includes(q)) {
         span.dataset.searchMatch = 'true';
       } else {
         delete span.dataset.searchMatch;
       }
-    }
-  }, [hasTextLayer, searchQuery, size]);
+
+      if (speechMatches.has(idx)) {
+        span.dataset.speechActive = 'true';
+      } else {
+        delete span.dataset.speechActive;
+      }
+    });
+  }, [activeSpeechSentence, hasTextLayer, searchQuery, size]);
 
   return (
     <div
@@ -92,7 +110,11 @@ function ZoomedPageCanvas({
       <HighlightLayer highlights={highlights} />
       <div ref={textLayerRef} className="textLayer" />
       {!hasTextLayer && ocrWords.length > 0 && (
-        <OcrTextOverlay words={ocrWords} searchQuery={searchQuery} />
+        <OcrTextOverlay
+          words={ocrWords}
+          searchQuery={searchQuery}
+          activeSpeechSentence={activeSpeechSentence}
+        />
       )}
       <span className="pointer-events-none absolute bottom-2 right-3 text-[11px] font-medium text-[var(--text-secondary)] opacity-75">
         {pageNumber}
@@ -110,6 +132,7 @@ interface ZoomedSpreadReaderProps {
   highlightsByPage?: Map<number, Highlight[]>;
   pageTexts?: Map<number, PageText>;
   searchQuery?: string;
+  activeSpeech?: ActiveSpeechState | null;
   onPageChange: (nextPage: number) => void;
   onFlipSound: () => void;
 }
@@ -123,6 +146,7 @@ export function ZoomedSpreadReader({
   highlightsByPage,
   pageTexts,
   searchQuery,
+  activeSpeech,
   onPageChange,
   onFlipSound,
 }: ZoomedSpreadReaderProps) {
@@ -250,6 +274,9 @@ export function ZoomedSpreadReader({
               highlights={highlightsByPage?.get(pageNum)}
               ocrWords={pageTexts?.get(pageNum)?.words}
               searchQuery={searchQuery}
+              activeSpeechSentence={
+                activeSpeech?.pageNumber === pageNum ? activeSpeech.sentence : null
+              }
             />
           ))}
         </div>

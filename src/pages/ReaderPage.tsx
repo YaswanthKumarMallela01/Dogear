@@ -48,10 +48,12 @@ import type {
 } from '../types/domain';
 import { FlipBookReader, type FlipBookHandle } from '../components/reader/FlipBookReader';
 import { MagnifierLens } from '../components/reader/MagnifierLens';
+import { ReadAloudBar } from '../components/reader/ReadAloudBar';
 import { ReaderSidebar, type ReaderSidebarTab } from '../components/reader/ReaderSidebar';
 import { ReaderToolbar } from '../components/reader/ReaderToolbar';
 import { SelectionPopover } from '../components/reader/SelectionPopover';
 import { ZoomedSpreadReader } from '../components/reader/ZoomedSpreadReader';
+import { useReadAloud } from '../hooks/useReadAloud';
 
 interface ReaderPageProps {
   user: User;
@@ -91,6 +93,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
   const [capturedSelection, setCapturedSelection] = useState<CapturedSelection | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<ReaderSidebarTab>('toc');
+  const [readAloudOpen, setReadAloudOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -673,7 +676,17 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
     audioRef.current.play(settings.soundEnabled, settings.soundVolume);
   }, [settings.soundEnabled, settings.soundVolume]);
 
+  const readAloud = useReadAloud({
+    pdfDoc,
+    totalPages,
+    pageTextsRef,
+    speechRate: settings.speechRate,
+    speechVoiceUri: settings.speechVoiceUri,
+    onTurnToPage: setCurrentPage,
+  });
+
   const handleBack = () => {
+    readAloud.stop();
     void persistProgress(currentPageRef.current);
     onBack(currentPageRef.current);
   };
@@ -690,6 +703,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
         zoom={zoom}
         magnifierEnabled={magnifierEnabled}
         isPageBookmarked={Boolean(currentBookmark)}
+        readAloudOpen={readAloudOpen}
         theme={settings.theme}
         soundEnabled={settings.soundEnabled}
         soundVolume={settings.soundVolume}
@@ -705,6 +719,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
         onZoomReset={() => setZoom(MIN_ZOOM)}
         onToggleMagnifier={() => setMagnifierEnabled((prev) => !prev)}
         onToggleBookmark={() => void handleToggleBookmark()}
+        onToggleReadAloud={() => setReadAloudOpen((prev) => !prev)}
         onOpenSidebar={(tab) => {
           setSidebarTab(tab);
           setSidebarOpen(true);
@@ -771,6 +786,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
               highlightsByPage={highlightsByPage}
               pageTexts={pageTexts}
               searchQuery={searchQuery}
+              activeSpeech={readAloud.activeSpeech}
               onPageChange={setCurrentPage}
               onFlipSound={handlePlaySound}
             />
@@ -784,6 +800,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
               highlightsByPage={highlightsByPage}
               pageTexts={pageTexts}
               searchQuery={searchQuery}
+              activeSpeech={readAloud.activeSpeech}
               onPageChange={setCurrentPage}
               onFlipSound={handlePlaySound}
             />
@@ -799,10 +816,42 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
             <SelectionPopover
               selection={capturedSelection}
               onSaveHighlight={handleSaveHighlight}
+              onReadFromSelection={(pageNumber, selectedText) => {
+                setReadAloudOpen(true);
+                readAloud.playFromSelection(pageNumber, selectedText);
+                window.getSelection()?.removeAllRanges();
+                setCapturedSelection(null);
+              }}
               onDismiss={() => setCapturedSelection(null)}
             />
           )}
         </main>
+      )}
+
+      {readAloudOpen && pdfDoc && (
+        <ReadAloudBar
+          supported={readAloud.supported}
+          status={readAloud.status}
+          activePage={readAloud.activeSpeech?.pageNumber ?? currentPage}
+          activeSentence={readAloud.activeSpeech?.sentence ?? null}
+          speechRate={settings.speechRate}
+          voices={readAloud.voices}
+          selectedVoiceUri={settings.speechVoiceUri}
+          onPlay={() => readAloud.playFromPage(currentPage)}
+          onPause={readAloud.pause}
+          onResume={readAloud.resume}
+          onStop={readAloud.stop}
+          onRateChange={(speechRate) =>
+            void updateSettings((prev) => ({ ...prev, speechRate }))
+          }
+          onVoiceChange={(speechVoiceUri) =>
+            void updateSettings((prev) => ({ ...prev, speechVoiceUri }))
+          }
+          onClose={() => {
+            readAloud.stop();
+            setReadAloudOpen(false);
+          }}
+        />
       )}
 
       <ReaderSidebar
