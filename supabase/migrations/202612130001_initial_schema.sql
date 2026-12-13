@@ -437,3 +437,17 @@ drop policy if exists "user_settings_delete_own" on public.user_settings;
 create policy "user_settings_delete_own"
   on public.user_settings for delete to authenticated
   using (auth.uid() = user_id);
+
+-- Table-level grants required by Supabase PostgREST for authenticated role
+grant usage on schema public to authenticated;
+
+grant select, insert, update, delete on table
+  public.books,
+  public.reading_progress,
+  public.highlights,
+  public.notes,
+  public.bookmarks,
+  public.page_text,
+  public.reading_sessions,
+  public.user_settings
+to authenticated;

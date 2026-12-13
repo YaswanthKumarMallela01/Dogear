@@ -41,9 +41,10 @@ VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
 
 ### 3. Apply Supabase SQL migrations
 Run the files in `supabase/migrations/` in order inside **Supabase Dashboard → SQL Editor**:
-1. `supabase/migrations/202612130001_initial_schema.sql` — Tables, RLS policies, 50 MB / 1 GB quota enforcement
+1. `supabase/migrations/202612130001_initial_schema.sql` — Tables, RLS policies, table grants, 50 MB / 1 GB quota enforcement
 2. `supabase/migrations/202612130002_storage_books_bucket.sql` — Private `books` bucket and `storage.objects` policies
 3. `supabase/migrations/202612130003_increment_reading_session.sql` — Atomic `increment_reading_session` RPC for reading habit deltas
+4. `supabase/migrations/202612130004_table_grants.sql` — Explicit `authenticated` table & RPC grants (also included in `0001`/`0003` for fresh setups)
 
 ### 4. Start locally & verify
 ```bash

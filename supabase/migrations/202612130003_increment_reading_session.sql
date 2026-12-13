@@ -28,3 +28,5 @@ begin
     updated_at = now();
 end;
 $$;
+
+grant execute on function public.increment_reading_session(uuid, date, integer, integer) to authenticated;
