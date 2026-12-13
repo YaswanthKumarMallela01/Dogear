@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { BookOpen, Flame, Loader2, LogOut, Plus, RefreshCw } from 'lucide-react';
 import { computeStreaks } from '../lib/habitStats';
-import { fetchBooksWithProgress, type BookWithProgress } from '../lib/libraryApi';
+import {
+  fetchBooksWithProgress,
+  updateBookMetadata,
+  type BookWithProgress,
+} from '../lib/libraryApi';
 import { hasCachedPdf } from '../lib/pdfCache';
 import { fetchReadingSessions } from '../lib/sessionsApi';
 import { createDefaultUserSettings, fetchUserSettings } from '../lib/settingsApi';
@@ -42,6 +46,14 @@ export function LibraryPage({
   const [showUpload, setShowUpload] = useState(false);
   const [editingBook, setEditingBook] = useState<BookWithProgress | null>(null);
   const [deletingBook, setDeletingBook] = useState<BookWithProgress | null>(null);
+  const [lastEditUndo, setLastEditUndo] = useState<{
+    bookId: string;
+    prevTitle: string;
+    prevAuthor: string;
+    nextTitle: string;
+    nextAuthor: string;
+    undone: boolean;
+  } | null>(null);
 
   const usedBytes = useMemo(
     () => books.reduce((sum, item) => sum + item.fileSizeBytes, 0),
@@ -179,6 +191,60 @@ export function LibraryPage({
       </header>
 
       <main className="mx-auto max-w-6xl px-6 py-8">
+        {lastEditUndo && (
+          <div
+            role="status"
+            className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs"
+          >
+            <span>
+              {lastEditUndo.undone
+                ? `Reverted "${lastEditUndo.prevTitle}".`
+                : `Updated "${lastEditUndo.nextTitle}".`}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = lastEditUndo;
+                  const titleToApply = target.undone ? target.nextTitle : target.prevTitle;
+                  const authorToApply = target.undone ? target.nextAuthor : target.prevAuthor;
+                  void updateBookMetadata({
+                    userId: user.id,
+                    bookId: target.bookId,
+                    title: titleToApply,
+                    author: authorToApply,
+                  })
+                    .then((reverted) => {
+                      setBooks((prev) =>
+                        prev.map((item) =>
+                          item.id === reverted.id
+                            ? { ...reverted, progress: item.progress }
+                            : item,
+                        ),
+                      );
+                      setLastEditUndo({ ...target, undone: !target.undone });
+                    })
+                    .catch((err: unknown) => {
+                      setError(
+                        err instanceof Error ? err.message : 'Could not undo book edit.',
+                      );
+                    });
+                }}
+                className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-medium hover:opacity-90"
+              >
+                {lastEditUndo.undone ? 'Redo' : 'Undo'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLastEditUndo(null)}
+                className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         {error && (
           <div
             role="alert"
@@ -254,6 +320,14 @@ export function LibraryPage({
           book={editingBook}
           onClose={() => setEditingBook(null)}
           onSaved={(updated) => {
+            setLastEditUndo({
+              bookId: updated.id,
+              prevTitle: editingBook.title,
+              prevAuthor: editingBook.author,
+              nextTitle: updated.title,
+              nextAuthor: updated.author,
+              undone: false,
+            });
             setBooks((prev) =>
               prev.map((item) =>
                 item.id === updated.id ? { ...updated, progress: item.progress } : item,

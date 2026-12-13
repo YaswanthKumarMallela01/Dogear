@@ -8,10 +8,12 @@ import {
   Maximize2,
   Minimize2,
   Moon,
+  Redo2,
   RefreshCw,
   ScanSearch,
   Search,
   Sun,
+  Undo2,
   Volume2,
   VolumeX,
   ZoomIn,
@@ -34,6 +36,9 @@ interface ReaderToolbarProps {
   isFullscreen: boolean;
   hiddenInFullscreen: boolean;
   ocrStatusText?: string | null;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  undoLabel?: string | null;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error';
   saveError: string | null;
   onBack: () => void;
@@ -45,6 +50,8 @@ interface ReaderToolbarProps {
   onToggleBookmark: () => void;
   onToggleReadAloud?: () => void;
   onOpenSidebar: (tab: 'toc' | 'bookmarks' | 'annotations' | 'search') => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
   onThemeChange: (theme: ReaderTheme) => void;
   onToggleSound: () => void;
   onVolumeChange: (volume: number) => void;
@@ -66,6 +73,9 @@ export function ReaderToolbar({
   isFullscreen,
   hiddenInFullscreen,
   ocrStatusText,
+  canUndo = false,
+  canRedo = false,
+  undoLabel = null,
   saveStatus,
   saveError,
   onBack,
@@ -77,6 +87,8 @@ export function ReaderToolbar({
   onToggleBookmark,
   onToggleReadAloud,
   onOpenSidebar,
+  onUndo,
+  onRedo,
   onThemeChange,
   onToggleSound,
   onVolumeChange,
@@ -104,7 +116,9 @@ export function ReaderToolbar({
 
   return (
     <header
-      className={`sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-xs transition-all duration-200 ${
+      className={`${
+        isFullscreen ? 'fixed inset-x-0 top-0 z-40' : 'sticky top-0 z-30 shrink-0'
+      } border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-xs transition-all duration-200 ${
         hiddenInFullscreen ? 'pointer-events-none -translate-y-full opacity-0' : 'translate-y-0 opacity-100'
       }`}
     >
@@ -180,6 +194,35 @@ export function ReaderToolbar({
               <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
+
+          {onUndo && onRedo && (
+            <div
+              className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5"
+              role="group"
+              aria-label="Undo and redo"
+            >
+              <button
+                type="button"
+                onClick={onUndo}
+                disabled={!canUndo}
+                aria-label="Undo"
+                title={undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)'}
+                className="rounded-md p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35"
+              >
+                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={onRedo}
+                disabled={!canRedo}
+                aria-label="Redo"
+                title="Redo (Ctrl+Y)"
+                className="rounded-md p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35"
+              >
+                <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
 
           <button
             type="button"

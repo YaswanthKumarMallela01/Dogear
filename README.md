@@ -81,6 +81,7 @@ npm run build      # Build production bundle into dist/
 
 - `ArrowLeft` / `ArrowRight` — Previous / Next page spread
 - `+` / `=` and `-` / `0` (or `Ctrl + Scroll`) — Zoom in / out / reset to 100%
+- `Ctrl + Z` / `Ctrl + Y` (or `Ctrl + Shift + Z`) — Undo / Redo highlights, notes, and bookmarks
 - `M` — Toggle high-resolution magnifying lens
 - `F` / `Esc` — Toggle / exit fullscreen mode
 - `Ctrl + F` — Open in-book search

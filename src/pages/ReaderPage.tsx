@@ -56,6 +56,7 @@ import { SelectionPopover } from '../components/reader/SelectionPopover';
 import { ZoomedSpreadReader } from '../components/reader/ZoomedSpreadReader';
 import { useReadAloud } from '../hooks/useReadAloud';
 import { useReadingTracker } from '../hooks/useReadingTracker';
+import { useAnnotationHistory } from '../hooks/useAnnotationHistory';
 import { estimateReadingTimeLeft, formatDurationShort } from '../lib/habitStats';
 import { fetchReadingSessions } from '../lib/sessionsApi';
 import type { ReadingSession } from '../types/domain';
@@ -117,6 +118,15 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
   const zoomRef = useRef(zoom);
   const pageTextsRef = useRef(pageTexts);
   const bookTextIndexRef = useRef(bookTextIndex);
+  const highlightsRef = useRef(highlights);
+  const notesRef = useRef(notes);
+  const bookmarksRef = useRef(bookmarks);
+
+  const history = useAnnotationHistory();
+
+  useEffect(() => {
+    audioRef.current.preload();
+  }, []);
 
   useEffect(() => {
     currentPageRef.current = currentPage;
@@ -124,7 +134,10 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
     zoomRef.current = zoom;
     pageTextsRef.current = pageTexts;
     bookTextIndexRef.current = bookTextIndex;
-  }, [bookTextIndex, currentPage, pageTexts, settings, zoom]);
+    highlightsRef.current = highlights;
+    notesRef.current = notes;
+    bookmarksRef.current = bookmarks;
+  }, [bookTextIndex, bookmarks, currentPage, highlights, notes, pageTexts, settings, zoom]);
 
   useEffect(() => {
     applyTheme(settings.theme);
@@ -407,29 +420,116 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
   );
 
   const handleToggleBookmark = async () => {
+    const existing = currentBookmark;
     await runReliableSave(async () => {
-      if (currentBookmark) {
-        await deleteBookmark(user.id, currentBookmark.id);
-        setBookmarks((prev) => prev.filter((item) => item.id !== currentBookmark.id));
+      if (existing) {
+        let currentId = existing.id;
+        await deleteBookmark(user.id, currentId);
+        setBookmarks((prev) => prev.filter((item) => item.id !== currentId));
+
+        history.recordCommand({
+          label: `Remove bookmark (p.${existing.pageNumber})`,
+          undo: async () => {
+            await runReliableSave(async () => {
+              const restored = await upsertBookmark({
+                userId: user.id,
+                bookId: book.id,
+                pageNumber: existing.pageNumber,
+                label: existing.label,
+              });
+              currentId = restored.id;
+              setBookmarks((prev) =>
+                [...prev.filter((item) => item.id !== restored.id), restored].sort(
+                  (a, b) => a.pageNumber - b.pageNumber,
+                ),
+              );
+            }, 'Failed to undo bookmark removal.');
+          },
+          redo: async () => {
+            await runReliableSave(async () => {
+              await deleteBookmark(user.id, currentId);
+              setBookmarks((prev) => prev.filter((item) => item.id !== currentId));
+            }, 'Failed to redo bookmark removal.');
+          },
+        });
       } else {
         const created = await upsertBookmark({
           userId: user.id,
           bookId: book.id,
           pageNumber: currentPage,
         });
+        let currentId = created.id;
+        const pageNum = created.pageNumber;
+        const label = created.label;
         setBookmarks((prev) =>
           [...prev.filter((item) => item.id !== created.id), created].sort(
             (a, b) => a.pageNumber - b.pageNumber,
           ),
         );
+
+        history.recordCommand({
+          label: `Add bookmark (p.${pageNum})`,
+          undo: async () => {
+            await runReliableSave(async () => {
+              await deleteBookmark(user.id, currentId);
+              setBookmarks((prev) => prev.filter((item) => item.id !== currentId));
+            }, 'Failed to undo bookmark.');
+          },
+          redo: async () => {
+            await runReliableSave(async () => {
+              const restored = await upsertBookmark({
+                userId: user.id,
+                bookId: book.id,
+                pageNumber: pageNum,
+                label,
+              });
+              currentId = restored.id;
+              setBookmarks((prev) =>
+                [...prev.filter((item) => item.id !== restored.id), restored].sort(
+                  (a, b) => a.pageNumber - b.pageNumber,
+                ),
+              );
+            }, 'Failed to redo bookmark.');
+          },
+        });
       }
     }, 'Failed to update bookmark.');
   };
 
   const handleDeleteBookmark = async (bookmarkId: string) => {
+    const target = bookmarksRef.current.find((b) => b.id === bookmarkId);
     await runReliableSave(async () => {
-      await deleteBookmark(user.id, bookmarkId);
-      setBookmarks((prev) => prev.filter((item) => item.id !== bookmarkId));
+      let currentId = bookmarkId;
+      await deleteBookmark(user.id, currentId);
+      setBookmarks((prev) => prev.filter((item) => item.id !== currentId));
+
+      if (target) {
+        history.recordCommand({
+          label: `Delete bookmark (p.${target.pageNumber})`,
+          undo: async () => {
+            await runReliableSave(async () => {
+              const restored = await upsertBookmark({
+                userId: user.id,
+                bookId: book.id,
+                pageNumber: target.pageNumber,
+                label: target.label,
+              });
+              currentId = restored.id;
+              setBookmarks((prev) =>
+                [...prev.filter((item) => item.id !== restored.id), restored].sort(
+                  (a, b) => a.pageNumber - b.pageNumber,
+                ),
+              );
+            }, 'Failed to undo bookmark deletion.');
+          },
+          redo: async () => {
+            await runReliableSave(async () => {
+              await deleteBookmark(user.id, currentId);
+              setBookmarks((prev) => prev.filter((item) => item.id !== currentId));
+            }, 'Failed to redo bookmark deletion.');
+          },
+        });
+      }
     }, 'Failed to delete bookmark.');
   };
 
@@ -455,6 +555,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
   const handleSaveHighlight = async (color: HighlightColor, noteText?: string) => {
     if (!capturedSelection) return;
     const selectionSnapshot = capturedSelection;
+    const trimmedNote = noteText?.trim() ?? '';
 
     await runReliableSave(async () => {
       const createdHl = await createHighlight({
@@ -465,17 +566,18 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
         color,
         rects: selectionSnapshot.rects,
       });
+      let currentHighlightId = createdHl.id;
       setHighlights((prev) =>
         [...prev, createdHl].sort((a, b) => a.pageNumber - b.pageNumber),
       );
 
-      if (noteText?.trim()) {
+      if (trimmedNote) {
         const createdNote = await createNote({
           userId: user.id,
           bookId: book.id,
           highlightId: createdHl.id,
           pageNumber: selectionSnapshot.pageNumber,
-          content: noteText.trim(),
+          content: trimmedNote,
         });
         setNotes((prev) =>
           [...prev, createdNote].sort((a, b) => a.pageNumber - b.pageNumber),
@@ -484,21 +586,138 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
 
       window.getSelection()?.removeAllRanges();
       setCapturedSelection(null);
+
+      history.recordCommand({
+        label: `Highlight (p.${selectionSnapshot.pageNumber})`,
+        undo: async () => {
+          await runReliableSave(async () => {
+            await deleteHighlight(user.id, currentHighlightId);
+            setHighlights((prev) => prev.filter((item) => item.id !== currentHighlightId));
+            setNotes((prev) => prev.filter((item) => item.highlightId !== currentHighlightId));
+          }, 'Failed to undo highlight.');
+        },
+        redo: async () => {
+          await runReliableSave(async () => {
+            const recreatedHl = await createHighlight({
+              userId: user.id,
+              bookId: book.id,
+              pageNumber: selectionSnapshot.pageNumber,
+              selectedText: selectionSnapshot.selectedText,
+              color,
+              rects: selectionSnapshot.rects,
+            });
+            currentHighlightId = recreatedHl.id;
+            setHighlights((prev) =>
+              [...prev, recreatedHl].sort((a, b) => a.pageNumber - b.pageNumber),
+            );
+            if (trimmedNote) {
+              const recreatedNote = await createNote({
+                userId: user.id,
+                bookId: book.id,
+                highlightId: recreatedHl.id,
+                pageNumber: selectionSnapshot.pageNumber,
+                content: trimmedNote,
+              });
+              setNotes((prev) =>
+                [...prev, recreatedNote].sort((a, b) => a.pageNumber - b.pageNumber),
+              );
+            }
+          }, 'Failed to redo highlight.');
+        },
+      });
     }, 'Failed to save highlight.');
   };
 
   const handleUpdateHighlightColor = async (highlightId: string, color: HighlightColor) => {
+    const existing = highlightsRef.current.find((h) => h.id === highlightId);
+    const prevColor = existing?.color;
     await runReliableSave(async () => {
       const updated = await updateHighlightColor({ userId: user.id, highlightId, color });
       setHighlights((prev) => prev.map((item) => (item.id === highlightId ? updated : item)));
+
+      if (prevColor && prevColor !== color) {
+        history.recordCommand({
+          label: 'Change highlight color',
+          undo: async () => {
+            await runReliableSave(async () => {
+              const reverted = await updateHighlightColor({
+                userId: user.id,
+                highlightId,
+                color: prevColor,
+              });
+              setHighlights((prev) =>
+                prev.map((item) => (item.id === highlightId ? reverted : item)),
+              );
+            }, 'Failed to undo highlight color.');
+          },
+          redo: async () => {
+            await runReliableSave(async () => {
+              const reapplied = await updateHighlightColor({
+                userId: user.id,
+                highlightId,
+                color,
+              });
+              setHighlights((prev) =>
+                prev.map((item) => (item.id === highlightId ? reapplied : item)),
+              );
+            }, 'Failed to redo highlight color.');
+          },
+        });
+      }
     }, 'Failed to update highlight.');
   };
 
   const handleDeleteHighlight = async (highlightId: string) => {
+    const targetHl = highlightsRef.current.find((h) => h.id === highlightId);
+    const attachedNotes = notesRef.current.filter((n) => n.highlightId === highlightId);
+
     await runReliableSave(async () => {
-      await deleteHighlight(user.id, highlightId);
-      setHighlights((prev) => prev.filter((item) => item.id !== highlightId));
-      setNotes((prev) => prev.filter((item) => item.highlightId !== highlightId));
+      let currentHighlightId = highlightId;
+      await deleteHighlight(user.id, currentHighlightId);
+      setHighlights((prev) => prev.filter((item) => item.id !== currentHighlightId));
+      setNotes((prev) => prev.filter((item) => item.highlightId !== currentHighlightId));
+
+      if (targetHl) {
+        history.recordCommand({
+          label: `Delete highlight (p.${targetHl.pageNumber})`,
+          undo: async () => {
+            await runReliableSave(async () => {
+              const restoredHl = await createHighlight({
+                userId: user.id,
+                bookId: book.id,
+                pageNumber: targetHl.pageNumber,
+                selectedText: targetHl.selectedText,
+                color: targetHl.color,
+                rects: targetHl.rects,
+              });
+              currentHighlightId = restoredHl.id;
+              setHighlights((prev) =>
+                [...prev, restoredHl].sort((a, b) => a.pageNumber - b.pageNumber),
+              );
+
+              for (const n of attachedNotes) {
+                const restoredNote = await createNote({
+                  userId: user.id,
+                  bookId: book.id,
+                  highlightId: restoredHl.id,
+                  pageNumber: n.pageNumber,
+                  content: n.content,
+                });
+                setNotes((prev) =>
+                  [...prev, restoredNote].sort((a, b) => a.pageNumber - b.pageNumber),
+                );
+              }
+            }, 'Failed to undo highlight deletion.');
+          },
+          redo: async () => {
+            await runReliableSave(async () => {
+              await deleteHighlight(user.id, currentHighlightId);
+              setHighlights((prev) => prev.filter((item) => item.id !== currentHighlightId));
+              setNotes((prev) => prev.filter((item) => item.highlightId !== currentHighlightId));
+            }, 'Failed to redo highlight deletion.');
+          },
+        });
+      }
     }, 'Failed to delete highlight.');
   };
 
@@ -511,21 +730,92 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
         pageNumber,
         content,
       });
+      let currentNoteId = created.id;
       setNotes((prev) => [...prev, created].sort((a, b) => a.pageNumber - b.pageNumber));
+
+      history.recordCommand({
+        label: `Add note (p.${pageNumber})`,
+        undo: async () => {
+          await runReliableSave(async () => {
+            await deleteNote(user.id, currentNoteId);
+            setNotes((prev) => prev.filter((item) => item.id !== currentNoteId));
+          }, 'Failed to undo note.');
+        },
+        redo: async () => {
+          await runReliableSave(async () => {
+            const recreated = await createNote({
+              userId: user.id,
+              bookId: book.id,
+              highlightId,
+              pageNumber,
+              content,
+            });
+            currentNoteId = recreated.id;
+            setNotes((prev) => [...prev, recreated].sort((a, b) => a.pageNumber - b.pageNumber));
+          }, 'Failed to redo note.');
+        },
+      });
     }, 'Failed to save note.');
   };
 
   const handleUpdateNote = async (noteId: string, content: string) => {
+    const existing = notesRef.current.find((n) => n.id === noteId);
+    const prevContent = existing?.content;
     await runReliableSave(async () => {
       const updated = await updateNote({ userId: user.id, noteId, content });
       setNotes((prev) => prev.map((item) => (item.id === noteId ? updated : item)));
+
+      if (prevContent !== undefined && prevContent !== content) {
+        history.recordCommand({
+          label: 'Edit note',
+          undo: async () => {
+            await runReliableSave(async () => {
+              const reverted = await updateNote({ userId: user.id, noteId, content: prevContent });
+              setNotes((prev) => prev.map((item) => (item.id === noteId ? reverted : item)));
+            }, 'Failed to undo note edit.');
+          },
+          redo: async () => {
+            await runReliableSave(async () => {
+              const reapplied = await updateNote({ userId: user.id, noteId, content });
+              setNotes((prev) => prev.map((item) => (item.id === noteId ? reapplied : item)));
+            }, 'Failed to redo note edit.');
+          },
+        });
+      }
     }, 'Failed to update note.');
   };
 
   const handleDeleteNote = async (noteId: string) => {
+    const target = notesRef.current.find((n) => n.id === noteId);
     await runReliableSave(async () => {
-      await deleteNote(user.id, noteId);
-      setNotes((prev) => prev.filter((item) => item.id !== noteId));
+      let currentNoteId = noteId;
+      await deleteNote(user.id, currentNoteId);
+      setNotes((prev) => prev.filter((item) => item.id !== currentNoteId));
+
+      if (target) {
+        history.recordCommand({
+          label: `Delete note (p.${target.pageNumber})`,
+          undo: async () => {
+            await runReliableSave(async () => {
+              const restored = await createNote({
+                userId: user.id,
+                bookId: book.id,
+                highlightId: target.highlightId,
+                pageNumber: target.pageNumber,
+                content: target.content,
+              });
+              currentNoteId = restored.id;
+              setNotes((prev) => [...prev, restored].sort((a, b) => a.pageNumber - b.pageNumber));
+            }, 'Failed to undo note deletion.');
+          },
+          redo: async () => {
+            await runReliableSave(async () => {
+              await deleteNote(user.id, currentNoteId);
+              setNotes((prev) => prev.filter((item) => item.id !== currentNoteId));
+            }, 'Failed to redo note deletion.');
+          },
+        });
+      }
     }, 'Failed to delete note.');
   };
 
@@ -633,6 +923,22 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
         return;
       }
 
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) {
+          void history.redo();
+        } else {
+          void history.undo();
+        }
+        return;
+      }
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        void history.redo();
+        return;
+      }
+
       if (event.key === 'ArrowRight') {
         event.preventDefault();
         if (zoomRef.current > MIN_ZOOM) {
@@ -681,7 +987,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [capturedSelection, handleToggleFullscreen, isFullscreen, sidebarOpen, totalPages]);
+  }, [capturedSelection, handleToggleFullscreen, history, isFullscreen, sidebarOpen, totalPages]);
 
   const handlePlaySound = useCallback(() => {
     audioRef.current.play(settings.soundEnabled, settings.soundVolume);
@@ -738,7 +1044,11 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
   return (
     <div
       ref={rootRef}
-      className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-40 flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]'
+          : 'flex h-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]'
+      }
     >
       <ReaderToolbar
         title={book.title}
@@ -754,6 +1064,9 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
         isFullscreen={isFullscreen}
         hiddenInFullscreen={isFullscreen && toolbarHidden}
         ocrStatusText={ocrStatusText}
+        canUndo={history.canUndo}
+        canRedo={history.canRedo}
+        undoLabel={history.lastActionLabel}
         saveStatus={saveStatus}
         saveError={saveError}
         onBack={handleBack}
@@ -768,6 +1081,8 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
           setSidebarTab(tab);
           setSidebarOpen(true);
         }}
+        onUndo={() => void history.undo()}
+        onRedo={() => void history.redo()}
         onThemeChange={(theme: ReaderTheme) => void updateSettings((prev) => ({ ...prev, theme }))}
         onToggleSound={() =>
           void updateSettings((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))

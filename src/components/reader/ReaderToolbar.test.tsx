@@ -13,6 +13,8 @@ describe('ReaderToolbar', () => {
     const onThemeChange = vi.fn();
     const onToggleSound = vi.fn();
     const onRetrySave = vi.fn();
+    const onUndo = vi.fn();
+    const onRedo = vi.fn();
 
     render(
       <ReaderToolbar
@@ -27,6 +29,9 @@ describe('ReaderToolbar', () => {
         soundVolume={0.5}
         isFullscreen={false}
         hiddenInFullscreen={false}
+        canUndo={true}
+        canRedo={true}
+        undoLabel="Highlight"
         saveStatus="error"
         saveError="Network timeout"
         onBack={vi.fn()}
@@ -37,6 +42,8 @@ describe('ReaderToolbar', () => {
         onToggleMagnifier={onToggleMagnifier}
         onToggleBookmark={onToggleBookmark}
         onOpenSidebar={vi.fn()}
+        onUndo={onUndo}
+        onRedo={onRedo}
         onThemeChange={onThemeChange}
         onToggleSound={onToggleSound}
         onVolumeChange={vi.fn()}
@@ -44,6 +51,12 @@ describe('ReaderToolbar', () => {
         onRetrySave={onRetrySave}
       />,
     );
+
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(onUndo).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Redo' }));
+    expect(onRedo).toHaveBeenCalledTimes(1);
 
     const input = screen.getByLabelText('Page');
     await user.clear(input);
