@@ -107,7 +107,7 @@ export function BookCard({
             type="button"
             onClick={() => onDelete(book)}
             aria-label={`Delete ${book.title}`}
-            className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] transition hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+            className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] transition hover:border-[var(--danger-border)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]"
           >
             <Trash2 className="h-4 w-4" aria-hidden="true" />
           </button>

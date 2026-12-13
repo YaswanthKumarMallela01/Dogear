@@ -11,16 +11,26 @@ import { DeleteBookModal } from '../components/library/DeleteBookModal';
 import { EditBookModal } from '../components/library/EditBookModal';
 import { StorageMeter } from '../components/library/StorageMeter';
 import { UploadBookModal } from '../components/library/UploadBookModal';
-import type { ReadingSession, UserSettings } from '../types/domain';
+import { ThemeToggle } from '../components/layout/ThemeToggle';
+import type { ReaderTheme, ReadingSession, UserSettings } from '../types/domain';
 
 interface LibraryPageProps {
   user: User;
+  theme?: ReaderTheme;
+  onThemeChange?: (nextTheme: ReaderTheme, persist?: boolean) => void;
   onOpenBook: (book: BookWithProgress) => void;
   onOpenStats: (books: BookWithProgress[]) => void;
   onSignOut: () => Promise<void>;
 }
 
-export function LibraryPage({ user, onOpenBook, onOpenStats, onSignOut }: LibraryPageProps) {
+export function LibraryPage({
+  user,
+  theme = 'day',
+  onThemeChange,
+  onOpenBook,
+  onOpenStats,
+  onSignOut,
+}: LibraryPageProps) {
   const [books, setBooks] = useState<BookWithProgress[]>([]);
   const [sessions, setSessions] = useState<ReadingSession[]>([]);
   const [settings, setSettings] = useState<UserSettings>(() => createDefaultUserSettings(user.id));
@@ -75,7 +85,7 @@ export function LibraryPage({ user, onOpenBook, onOpenStats, onSignOut }: Librar
         setBooks(items);
         setSessions(loadedSessions);
         setSettings(loadedSettings);
-        document.documentElement.dataset.theme = loadedSettings.theme;
+        onThemeChange?.(loadedSettings.theme, false);
         await refreshCachedFlags(items);
         if (active) setLoading(false);
       })
@@ -88,7 +98,7 @@ export function LibraryPage({ user, onOpenBook, onOpenStats, onSignOut }: Librar
     return () => {
       active = false;
     };
-  }, [refreshCachedFlags, user.id]);
+  }, [onThemeChange, refreshCachedFlags, user.id]);
 
   const streaks = useMemo(
     () =>
@@ -142,6 +152,10 @@ export function LibraryPage({ user, onOpenBook, onOpenStats, onSignOut }: Librar
 
             <StorageMeter usedBytes={usedBytes} />
 
+            {onThemeChange && (
+              <ThemeToggle theme={theme} onChange={(next) => onThemeChange(next, true)} />
+            )}
+
             <button
               type="button"
               onClick={() => setShowUpload(true)}
@@ -168,13 +182,13 @@ export function LibraryPage({ user, onOpenBook, onOpenStats, onSignOut }: Librar
         {error && (
           <div
             role="alert"
-            className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800"
+            className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-4 py-3 text-sm text-[var(--danger-text)]"
           >
             <span>{error}</span>
             <button
               type="button"
               onClick={() => void loadLibrary()}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-800 hover:bg-red-100"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--danger-border)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs font-medium text-[var(--danger-text)] hover:opacity-90"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               Retry

@@ -235,7 +235,7 @@ export function ReaderSidebar({
                     type="button"
                     onClick={() => onDeleteBookmark(bm.id)}
                     aria-label={`Remove bookmark on page ${bm.pageNumber}`}
-                    className="rounded p-1 text-[var(--text-secondary)] hover:bg-red-50 hover:text-red-700"
+                    className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -343,7 +343,7 @@ export function ReaderSidebar({
                             type="button"
                             onClick={() => void onDeleteHighlight(hl.id)}
                             aria-label="Delete highlight"
-                            className="rounded p-1 text-[var(--text-secondary)] hover:bg-red-50 hover:text-red-700"
+                            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
@@ -412,7 +412,7 @@ export function ReaderSidebar({
                                   type="button"
                                   onClick={() => void onDeleteNote(note.id)}
                                   aria-label="Delete note"
-                                  className="rounded p-1 text-[var(--text-secondary)] hover:bg-red-50 hover:text-red-700"
+                                  className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]"
                                 >
                                   <Trash2 className="h-3 w-3" aria-hidden="true" />
                                 </button>
@@ -488,7 +488,7 @@ export function ReaderSidebar({
                           type="button"
                           onClick={() => void onDeleteNote(note.id)}
                           aria-label="Delete note"
-                          className="rounded p-1 text-[var(--text-secondary)] hover:bg-red-50 hover:text-red-700"
+                          className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]"
                         >
                           <Trash2 className="h-3 w-3" aria-hidden="true" />
                         </button>
@@ -573,7 +573,7 @@ export function ReaderSidebar({
                 {searchResult.unprocessedScannedPages > 0 && (
                   <div
                     role="status"
-                    className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900"
+                    className="rounded-lg border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-2 text-[11px] text-[var(--warn-text)]"
                   >
                     {searchResult.unprocessedScannedPages} scanned page
                     {searchResult.unprocessedScannedPages === 1 ? ' has' : 's have'} not been

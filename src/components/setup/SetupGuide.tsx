@@ -1,12 +1,22 @@
 import { BookOpen, Database, KeyRound } from 'lucide-react';
+import type { ReaderTheme } from '../../types/domain';
+import { ThemeToggle } from '../layout/ThemeToggle';
 
-export function SetupGuide() {
+interface SetupGuideProps {
+  theme?: ReaderTheme;
+  onThemeChange?: (nextTheme: ReaderTheme) => void;
+}
+
+export function SetupGuide({ theme = 'day', onThemeChange }: SetupGuideProps) {
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] px-4 py-12 text-[var(--text-primary)]">
       <div className="mx-auto max-w-2xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 shadow-sm">
-        <div className="flex items-center gap-2.5">
-          <BookOpen className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden="true" />
-          <span className="text-lg font-semibold tracking-tight">Dogear</span>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <BookOpen className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden="true" />
+            <span className="text-lg font-semibold tracking-tight">Dogear</span>
+          </div>
+          {onThemeChange && <ThemeToggle theme={theme} onChange={onThemeChange} />}
         </div>
 
         <h1 className="mt-6 text-2xl font-semibold tracking-tight">
@@ -40,9 +50,10 @@ export function SetupGuide() {
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
               Run the SQL files in{' '}
               <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">supabase/migrations/</code>{' '}
-              inside the Supabase SQL Editor to create all tables, Row Level Security policies, and
-              the private <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">books</code>{' '}
-              storage bucket.
+              inside the Supabase SQL Editor to create all tables, Row Level Security policies,
+              table grants, and the private{' '}
+              <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">books</code> storage
+              bucket.
             </p>
           </div>
         </div>

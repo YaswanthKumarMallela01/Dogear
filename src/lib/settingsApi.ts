@@ -1,5 +1,6 @@
 import type { HabitGoalUnit, ReaderTheme, UserSettings } from '../types/domain';
 import { getSupabaseClient } from './supabase';
+import { getStoredTheme } from './theme';
 
 interface UserSettingsRow {
   user_id: string;
@@ -16,7 +17,7 @@ interface UserSettingsRow {
 export function createDefaultUserSettings(userId: string): UserSettings {
   return {
     userId,
-    theme: 'day',
+    theme: getStoredTheme(),
     soundEnabled: true,
     soundVolume: 0.5,
     dailyGoalUnit: 'minutes',

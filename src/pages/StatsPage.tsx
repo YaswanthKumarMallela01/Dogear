@@ -9,15 +9,18 @@ import {
 } from '../lib/habitStats';
 import { fetchReadingSessions } from '../lib/sessionsApi';
 import { createDefaultUserSettings, fetchUserSettings, saveUserSettings } from '../lib/settingsApi';
-import type { HabitGoalUnit, ReadingSession, UserSettings } from '../types/domain';
+import { ThemeToggle } from '../components/layout/ThemeToggle';
+import type { HabitGoalUnit, ReaderTheme, ReadingSession, UserSettings } from '../types/domain';
 
 interface StatsPageProps {
   user: User;
   books: BookWithProgress[];
+  theme?: ReaderTheme;
+  onThemeChange?: (nextTheme: ReaderTheme) => void;
   onBack: () => void;
 }
 
-export function StatsPage({ user, books, onBack }: StatsPageProps) {
+export function StatsPage({ user, books, theme = 'day', onThemeChange, onBack }: StatsPageProps) {
   const [sessions, setSessions] = useState<ReadingSession[]>([]);
   const [settings, setSettings] = useState<UserSettings>(() => createDefaultUserSettings(user.id));
   const [loading, setLoading] = useState(true);
@@ -39,7 +42,6 @@ export function StatsPage({ user, books, onBack }: StatsPageProps) {
         setSettings(loadedSettings);
         setGoalUnit(loadedSettings.dailyGoalUnit);
         setGoalTarget(String(loadedSettings.dailyGoalTarget));
-        document.documentElement.dataset.theme = loadedSettings.theme;
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -152,7 +154,10 @@ export function StatsPage({ user, books, onBack }: StatsPageProps) {
             </button>
             <h1 className="text-lg font-semibold tracking-tight">Reading Habit &amp; Stats</h1>
           </div>
-          <span className="text-xs text-[var(--text-secondary)]">Local dates</span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-[var(--text-secondary)]">Local dates</span>
+            {onThemeChange && <ThemeToggle theme={theme} onChange={onThemeChange} />}
+          </div>
         </div>
       </header>
 
@@ -160,7 +165,7 @@ export function StatsPage({ user, books, onBack }: StatsPageProps) {
         {error && (
           <div
             role="alert"
-            className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800"
+            className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-4 py-3 text-sm text-[var(--danger-text)]"
           >
             {error}
           </div>
@@ -192,7 +197,7 @@ export function StatsPage({ user, books, onBack }: StatsPageProps) {
                   />
                 </div>
                 {streaks.todayGoalMet && (
-                  <p className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                  <p className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--success-text)]">
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                     Goal complete today
                   </p>

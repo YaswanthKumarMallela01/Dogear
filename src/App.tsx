@@ -1,10 +1,13 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { AuthScreen } from './components/auth/AuthScreen';
 import { SetupGuide } from './components/setup/SetupGuide';
 import { useAuth } from './hooks/useAuth';
 import type { BookWithProgress } from './lib/libraryApi';
+import { createDefaultUserSettings, fetchUserSettings, saveUserSettings } from './lib/settingsApi';
+import { applyTheme, getStoredTheme } from './lib/theme';
 import { LibraryPage } from './pages/LibraryPage';
+import type { ReaderTheme } from './types/domain';
 
 const ReaderPage = lazy(() =>
   import('./pages/ReaderPage').then((mod) => ({ default: mod.ReaderPage })),
@@ -18,9 +21,39 @@ export function App() {
   const [activeBook, setActiveBook] = useState<BookWithProgress | null>(null);
   const [view, setView] = useState<'library' | 'reader' | 'stats'>('library');
   const [cachedBooks, setCachedBooks] = useState<BookWithProgress[]>([]);
+  const [theme, setTheme] = useState<ReaderTheme>(() => getStoredTheme());
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  const handleThemeChange = useCallback(
+    async (nextTheme: ReaderTheme, persistRemote: boolean = true) => {
+      setTheme(nextTheme);
+      applyTheme(nextTheme);
+
+      if (!persistRemote || !auth.user) return;
+      try {
+        const current = await fetchUserSettings(auth.user.id).catch(() =>
+          createDefaultUserSettings(auth.user!.id),
+        );
+        if (current.theme !== nextTheme) {
+          await saveUserSettings({ ...current, theme: nextTheme });
+        }
+      } catch {
+        // Local theme still applies even if remote settings sync fails.
+      }
+    },
+    [auth.user],
+  );
 
   if (!auth.isConfigured) {
-    return <SetupGuide />;
+    return (
+      <SetupGuide
+        theme={theme}
+        onThemeChange={(next) => void handleThemeChange(next, false)}
+      />
+    );
   }
 
   if (auth.loading) {
@@ -36,6 +69,8 @@ export function App() {
       <AuthScreen
         error={auth.error}
         notice={auth.notice}
+        theme={theme}
+        onThemeChange={(next) => void handleThemeChange(next, false)}
         onSignIn={auth.signIn}
         onSignUp={auth.signUp}
         onClearMessages={auth.clearMessages}
@@ -55,6 +90,10 @@ export function App() {
         <ReaderPage
           user={auth.user}
           book={activeBook}
+          onThemeSync={(next) => {
+            setTheme(next);
+            applyTheme(next);
+          }}
           onBack={() => {
             setActiveBook(null);
             setView('library');
@@ -70,6 +109,8 @@ export function App() {
         <StatsPage
           user={auth.user}
           books={cachedBooks}
+          theme={theme}
+          onThemeChange={(next) => void handleThemeChange(next, true)}
           onBack={() => setView('library')}
         />
       </Suspense>
@@ -79,6 +120,8 @@ export function App() {
   return (
     <LibraryPage
       user={auth.user}
+      theme={theme}
+      onThemeChange={(next, persist = true) => void handleThemeChange(next, persist)}
       onOpenBook={(book) => {
         setActiveBook(book);
         setView('reader');

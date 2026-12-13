@@ -361,7 +361,7 @@ export function ReaderToolbar({
               type="button"
               onClick={onRetrySave}
               title={saveError ?? 'Retry saving'}
-              className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-800"
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 py-1 text-[11px] font-medium text-[var(--danger-text)]"
             >
               <RefreshCw className="h-3 w-3" aria-hidden="true" />
               Retry save

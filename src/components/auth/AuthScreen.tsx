@@ -1,9 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import { BookOpen, Loader2 } from 'lucide-react';
+import type { ReaderTheme } from '../../types/domain';
+import { ThemeToggle } from '../layout/ThemeToggle';
 
 interface AuthScreenProps {
   error: string | null;
   notice: string | null;
+  theme?: ReaderTheme;
+  onThemeChange?: (nextTheme: ReaderTheme) => void;
   onSignIn: (email: string, password: string) => Promise<boolean>;
   onSignUp: (email: string, password: string) => Promise<boolean>;
   onClearMessages: () => void;
@@ -12,6 +16,8 @@ interface AuthScreenProps {
 export function AuthScreen({
   error,
   notice,
+  theme = 'day',
+  onThemeChange,
   onSignIn,
   onSignUp,
   onClearMessages,
@@ -60,9 +66,12 @@ export function AuthScreen({
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] px-4 py-12 text-[var(--text-primary)]">
       <div className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 shadow-sm">
-        <div className="flex items-center gap-2.5">
-          <BookOpen className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden="true" />
-          <span className="text-lg font-semibold tracking-tight">Dogear</span>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <BookOpen className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden="true" />
+            <span className="text-lg font-semibold tracking-tight">Dogear</span>
+          </div>
+          {onThemeChange && <ThemeToggle theme={theme} onChange={onThemeChange} />}
         </div>
 
         <h1 className="mt-6 text-2xl font-semibold tracking-tight">
@@ -144,7 +153,7 @@ export function AuthScreen({
           {displayedError && (
             <div
               role="alert"
-              className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
+              className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-sm text-[var(--danger-text)]"
             >
               {displayedError}
             </div>
@@ -153,7 +162,7 @@ export function AuthScreen({
           {notice && (
             <div
               role="status"
-              className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-900"
+              className="rounded-lg border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-sm text-[var(--success-text)]"
             >
               {notice}
             </div>

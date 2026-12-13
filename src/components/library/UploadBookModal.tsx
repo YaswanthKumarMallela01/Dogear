@@ -273,7 +273,7 @@ export function UploadBookModal({
           {error && (
             <div
               role="alert"
-              className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
+              className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-sm text-[var(--danger-text)]"
             >
               {error}
             </div>

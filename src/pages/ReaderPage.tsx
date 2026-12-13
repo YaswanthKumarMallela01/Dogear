@@ -36,6 +36,7 @@ import {
 } from '../lib/pdfEngine';
 import { fetchBookProgress, saveBookProgress } from '../lib/progressApi';
 import { createDefaultUserSettings, fetchUserSettings, saveUserSettings } from '../lib/settingsApi';
+import { applyTheme } from '../lib/theme';
 import { MIN_ZOOM, stepZoom } from '../lib/zoom';
 import type {
   Bookmark,
@@ -62,10 +63,11 @@ import type { ReadingSession } from '../types/domain';
 interface ReaderPageProps {
   user: User;
   book: BookWithProgress;
+  onThemeSync?: (theme: ReaderTheme) => void;
   onBack: (latestPage: number) => void;
 }
 
-export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
+export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageContainerRef = useRef<HTMLElement | null>(null);
   const flipBookRef = useRef<FlipBookHandle | null>(null);
@@ -125,8 +127,9 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
   }, [bookTextIndex, currentPage, pageTexts, settings, zoom]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = settings.theme;
-  }, [settings.theme]);
+    applyTheme(settings.theme);
+    onThemeSync?.(settings.theme);
+  }, [onThemeSync, settings.theme]);
 
   useEffect(() => {
     let active = true;
@@ -793,7 +796,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
         </div>
       ) : loadError || !pdfDoc ? (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <p className="max-w-md text-sm text-red-700">{loadError ?? 'Could not open PDF.'}</p>
+          <p className="max-w-md text-sm text-[var(--danger-text)]">{loadError ?? 'Could not open PDF.'}</p>
           <div className="mt-4 flex gap-3">
             <button
               type="button"

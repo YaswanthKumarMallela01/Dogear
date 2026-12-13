@@ -35,7 +35,7 @@ export function DeleteBookModal({ userId, book, onClose, onDeleted }: DeleteBook
     >
       <div className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-xl">
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-red-700">
+          <div className="flex items-center gap-2.5 text-[var(--danger-text)]">
             <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
             <h2 id="delete-book-title" className="text-lg font-semibold text-[var(--text-primary)]">
               Delete book?
@@ -61,7 +61,7 @@ export function DeleteBookModal({ userId, book, onClose, onDeleted }: DeleteBook
         {error && (
           <div
             role="alert"
-            className="mt-4 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
+            className="mt-4 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-sm text-[var(--danger-text)]"
           >
             {error}
           </div>
