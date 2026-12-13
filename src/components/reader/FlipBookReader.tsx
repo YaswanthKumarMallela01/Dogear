@@ -4,7 +4,7 @@ import { createBook, type Book as FlipBookInstance } from '@openpageflip/core';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { isPageInWindow } from '../../lib/pdfEngine';
-import type { Highlight } from '../../types/domain';
+import type { Highlight, PageText } from '../../types/domain';
 import { ReaderPageSlot } from './ReaderPageSlot';
 
 export interface FlipBookHandle {
@@ -19,6 +19,8 @@ interface FlipBookReaderProps {
   currentPage: number;
   aspectRatio: number;
   highlightsByPage?: Map<number, Highlight[]>;
+  pageTexts?: Map<number, PageText>;
+  searchQuery?: string;
   onPageChange: (pageNumber: number) => void;
   onFlipSound: () => void;
 }
@@ -30,6 +32,8 @@ export function FlipBookReader({
   currentPage,
   aspectRatio,
   highlightsByPage,
+  pageTexts,
+  searchQuery,
   onPageChange,
   onFlipSound,
 }: FlipBookReaderProps) {
@@ -214,6 +218,8 @@ export function FlipBookReader({
             isActive={isPageInWindow(pageNumber, currentPage, totalPages, 3)}
             targetWidth={pageRenderWidth}
             highlights={highlightsByPage?.get(pageNumber)}
+            ocrWords={pageTexts?.get(pageNumber)?.words}
+            searchQuery={searchQuery}
           />,
           el,
         );

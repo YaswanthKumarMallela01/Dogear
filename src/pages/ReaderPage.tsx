@@ -13,9 +13,21 @@ import {
 } from '../lib/annotationsApi';
 import { createPageTurnAudio } from '../lib/audio';
 import { deleteBookmark, fetchBookmarks, upsertBookmark } from '../lib/bookmarksApi';
+import {
+  buildBookTextIndex,
+  MIN_USABLE_TEXT_CHARS,
+  searchIndexedBook,
+  type IndexedBookPage,
+} from '../lib/bookSearch';
 import { captureSelectionFromDocument, type CapturedSelection } from '../lib/coordinates';
 import { loadBookPdfBytes, type BookWithProgress } from '../lib/libraryApi';
 import { downloadMarkdownFile, formatAnnotationsMarkdown } from '../lib/markdownExport';
+import {
+  getOcrTargetPages,
+  recognizePdfPageWithOcr,
+  terminateOcrWorker,
+} from '../lib/ocrWorker';
+import { fetchBookPageTexts, savePageText } from '../lib/pageTextApi';
 import {
   extractPdfOutline,
   getPageAspectRatio,
@@ -30,6 +42,7 @@ import type {
   Highlight,
   HighlightColor,
   Note,
+  PageText,
   ReaderTheme,
   UserSettings,
 } from '../types/domain';
@@ -66,6 +79,15 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
+  const [pageTexts, setPageTexts] = useState<Map<number, PageText>>(() => new Map());
+  const [bookTextIndex, setBookTextIndex] = useState<Map<number, IndexedBookPage>>(
+    () => new Map(),
+  );
+  const [indexingSearch, setIndexingSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [ocrActivePage, setOcrActivePage] = useState<number | null>(null);
+  const [ocrError, setOcrError] = useState<string | null>(null);
+
   const [capturedSelection, setCapturedSelection] = useState<CapturedSelection | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<ReaderSidebarTab>('toc');
@@ -83,12 +105,16 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
   const currentPageRef = useRef(currentPage);
   const settingsRef = useRef(settings);
   const zoomRef = useRef(zoom);
+  const pageTextsRef = useRef(pageTexts);
+  const bookTextIndexRef = useRef(bookTextIndex);
 
   useEffect(() => {
     currentPageRef.current = currentPage;
     settingsRef.current = settings;
     zoomRef.current = zoom;
-  }, [currentPage, settings, zoom]);
+    pageTextsRef.current = pageTexts;
+    bookTextIndexRef.current = bookTextIndex;
+  }, [bookTextIndex, currentPage, pageTexts, settings, zoom]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
@@ -104,41 +130,52 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
       fetchUserSettings(user.id).catch(() => createDefaultUserSettings(user.id)),
       fetchBookmarks(user.id, book.id).catch(() => [] as Bookmark[]),
       fetchBookAnnotations(user.id, book.id).catch(() => ({ highlights: [], notes: [] })),
+      fetchBookPageTexts(user.id, book.id).catch(() => new Map<number, PageText>()),
     ])
-      .then(async ([loadedPdf, remoteProgress, remoteSettings, remoteBookmarks, annotations]) => {
-        openedDoc = await openPdfDocument(loadedPdf.bytes);
-        const [ratio, toc] = await Promise.all([
-          getPageAspectRatio(openedDoc, 1),
-          extractPdfOutline(openedDoc).catch(() => [] as OutlineNode[]),
-        ]);
+      .then(
+        async ([
+          loadedPdf,
+          remoteProgress,
+          remoteSettings,
+          remoteBookmarks,
+          annotations,
+          remotePageTexts,
+        ]) => {
+          openedDoc = await openPdfDocument(loadedPdf.bytes);
+          const [ratio, toc] = await Promise.all([
+            getPageAspectRatio(openedDoc, 1),
+            extractPdfOutline(openedDoc).catch(() => [] as OutlineNode[]),
+          ]);
 
-        if (!active) {
-          await openedDoc.destroy();
-          return;
-        }
+          if (!active) {
+            await openedDoc.destroy();
+            return;
+          }
 
-        const resumePage = Math.min(
-          Math.max(1, remoteProgress?.currentPage ?? book.progress?.currentPage ?? 1),
-          openedDoc.numPages,
-        );
+          const resumePage = Math.min(
+            Math.max(1, remoteProgress?.currentPage ?? book.progress?.currentPage ?? 1),
+            openedDoc.numPages,
+          );
 
-        if (activePdfRef.current && activePdfRef.current !== openedDoc) {
-          void activePdfRef.current.destroy();
-        }
-        activePdfRef.current = openedDoc;
+          if (activePdfRef.current && activePdfRef.current !== openedDoc) {
+            void activePdfRef.current.destroy();
+          }
+          activePdfRef.current = openedDoc;
 
-        setPdfDoc(openedDoc);
-        setTotalPages(openedDoc.numPages);
-        setAspectRatio(ratio);
-        setOutline(toc);
-        setBookmarks(remoteBookmarks);
-        setHighlights(annotations.highlights);
-        setNotes(annotations.notes);
-        setCurrentPage(resumePage);
-        setSettings(remoteSettings);
-        setLoadError(null);
-        setLoading(false);
-      })
+          setPdfDoc(openedDoc);
+          setTotalPages(openedDoc.numPages);
+          setAspectRatio(ratio);
+          setOutline(toc);
+          setBookmarks(remoteBookmarks);
+          setHighlights(annotations.highlights);
+          setNotes(annotations.notes);
+          setPageTexts(remotePageTexts);
+          setCurrentPage(resumePage);
+          setSettings(remoteSettings);
+          setLoadError(null);
+          setLoading(false);
+        },
+      )
       .catch(async (err: unknown) => {
         if (openedDoc) {
           await openedDoc.destroy();
@@ -150,12 +187,126 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
 
     return () => {
       active = false;
+      void terminateOcrWorker();
       if (activePdfRef.current) {
         void activePdfRef.current.destroy();
         activePdfRef.current = null;
       }
     };
   }, [book, reloadToken, user.id]);
+
+  // Build search index across PDF text layers + cached OCR pages in idle slices.
+  useEffect(() => {
+    if (!pdfDoc) return;
+    const controller = new AbortController();
+
+    Promise.resolve()
+      .then(() => {
+        if (!controller.signal.aborted) {
+          setIndexingSearch(true);
+        }
+        return buildBookTextIndex({
+          pdfDoc,
+          cachedPageTexts: pageTextsRef.current,
+          signal: controller.signal,
+        });
+      })
+      .then((built) => {
+        if (controller.signal.aborted) return;
+        setBookTextIndex(built);
+        setIndexingSearch(false);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setIndexingSearch(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [pdfDoc]);
+
+  // Rolling non-blocking OCR queue for current + next 2 pages when a page lacks usable text.
+  useEffect(() => {
+    if (!pdfDoc || loading) return;
+    let cancelled = false;
+    const targets = getOcrTargetPages(currentPage, totalPages, 2);
+
+    const processQueue = async () => {
+      for (const pageNum of targets) {
+        if (cancelled) return;
+        if (pageTextsRef.current.has(pageNum)) continue;
+
+        const indexed = bookTextIndexRef.current.get(pageNum);
+        if (indexed && indexed.source === 'pdf') continue;
+
+        // Check native PDF text quickly before invoking Tesseract.
+        try {
+          const page = await pdfDoc.getPage(pageNum);
+          const textContent = await page.getTextContent();
+          page.cleanup();
+          const nativeText = textContent.items
+            .map((item) => ('str' in item ? item.str : ''))
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+          if (nativeText.length >= MIN_USABLE_TEXT_CHARS) {
+            setBookTextIndex((prev) => {
+              const next = new Map(prev);
+              next.set(pageNum, { pageNumber: pageNum, text: nativeText, source: 'pdf' });
+              return next;
+            });
+            continue;
+          }
+        } catch {
+          // Proceed with OCR attempt if text check fails.
+        }
+
+        if (cancelled) return;
+        setOcrActivePage(pageNum);
+        setOcrError(null);
+
+        try {
+          const ocr = await recognizePdfPageWithOcr(pdfDoc, pageNum);
+          if (cancelled) return;
+
+          const saved = await savePageText({
+            userId: user.id,
+            bookId: book.id,
+            pageNumber: pageNum,
+            text: ocr.text,
+            words: ocr.words,
+            source: 'ocr',
+          });
+
+          setPageTexts((prev) => {
+            const next = new Map(prev);
+            next.set(pageNum, saved);
+            return next;
+          });
+          setBookTextIndex((prev) => {
+            const next = new Map(prev);
+            next.set(pageNum, { pageNumber: pageNum, text: saved.text, source: 'ocr' });
+            return next;
+          });
+        } catch (err: unknown) {
+          if (!cancelled) {
+            setOcrError(err instanceof Error ? err.message : 'OCR failed on scanned page.');
+          }
+        }
+      }
+
+      if (!cancelled) {
+        setOcrActivePage(null);
+      }
+    };
+
+    void processQueue();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [book.id, currentPage, loading, pdfDoc, totalPages, user.id]);
 
   const highlightsByPage = useMemo(() => {
     const map = new Map<number, Highlight[]>();
@@ -166,6 +317,24 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
     }
     return map;
   }, [highlights]);
+
+  const searchResult = useMemo(
+    () => searchIndexedBook(bookTextIndex, totalPages, searchQuery),
+    [bookTextIndex, searchQuery, totalPages],
+  );
+
+  const ocrStatusText = useMemo(() => {
+    if (ocrActivePage !== null) {
+      return `OCR: scanning page ${ocrActivePage}...`;
+    }
+    if (ocrError) {
+      return `OCR error: ${ocrError}`;
+    }
+    if (pageTexts.has(currentPage)) {
+      return 'OCR cached';
+    }
+    return null;
+  }, [currentPage, ocrActivePage, ocrError, pageTexts]);
 
   const handleRetryLoad = () => {
     setLoadError(null);
@@ -250,7 +419,6 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
     }, 'Failed to delete bookmark.');
   };
 
-  // Capture text selection cleanly on mouseup / keyup inside the reading stage.
   useEffect(() => {
     const stageEl = stageContainerRef.current;
     if (!stageEl) return;
@@ -433,6 +601,13 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setSidebarTab('search');
+        setSidebarOpen(true);
+        return;
+      }
+
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -520,6 +695,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
         soundVolume={settings.soundVolume}
         isFullscreen={isFullscreen}
         hiddenInFullscreen={isFullscreen && toolbarHidden}
+        ocrStatusText={ocrStatusText}
         saveStatus={saveStatus}
         saveError={saveError}
         onBack={handleBack}
@@ -593,6 +769,8 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
               currentPage={currentPage}
               aspectRatio={aspectRatio}
               highlightsByPage={highlightsByPage}
+              pageTexts={pageTexts}
+              searchQuery={searchQuery}
               onPageChange={setCurrentPage}
               onFlipSound={handlePlaySound}
             />
@@ -604,6 +782,8 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
               aspectRatio={aspectRatio}
               zoom={zoom}
               highlightsByPage={highlightsByPage}
+              pageTexts={pageTexts}
+              searchQuery={searchQuery}
               onPageChange={setCurrentPage}
               onFlipSound={handlePlaySound}
             />
@@ -633,6 +813,11 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
         highlights={highlights}
         notes={notes}
         currentPage={currentPage}
+        searchQuery={searchQuery}
+        searchResult={searchResult}
+        indexingSearch={indexingSearch}
+        ocrStatusText={ocrStatusText}
+        onSearchQueryChange={setSearchQuery}
         onTabChange={setSidebarTab}
         onClose={() => setSidebarOpen(false)}
         onJumpToPage={(page) => {

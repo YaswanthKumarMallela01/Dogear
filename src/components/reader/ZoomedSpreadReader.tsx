@@ -3,8 +3,9 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ChevronLeft, ChevronRight, Hand } from 'lucide-react';
 import { renderPdfPageToSharpCanvas } from '../../lib/pdfEngine';
 import { getVisibleSpreadPages } from '../../lib/zoom';
-import type { Highlight } from '../../types/domain';
+import type { Highlight, OcrWordBox, PageText } from '../../types/domain';
 import { HighlightLayer } from './HighlightLayer';
+import { OcrTextOverlay } from './OcrTextOverlay';
 
 interface ZoomedPageCanvasProps {
   pdfDoc: PDFDocumentProxy;
@@ -12,6 +13,8 @@ interface ZoomedPageCanvasProps {
   targetWidth: number;
   aspectRatio: number;
   highlights?: Highlight[];
+  ocrWords?: OcrWordBox[];
+  searchQuery?: string;
 }
 
 function ZoomedPageCanvas({
@@ -20,6 +23,8 @@ function ZoomedPageCanvas({
   targetWidth,
   aspectRatio,
   highlights = [],
+  ocrWords = [],
+  searchQuery = '',
 }: ZoomedPageCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
@@ -27,6 +32,7 @@ function ZoomedPageCanvas({
     w: targetWidth,
     h: Math.round(targetWidth / Math.max(0.4, aspectRatio)),
   });
+  const [hasTextLayer, setHasTextLayer] = useState(true);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -47,6 +53,7 @@ function ZoomedPageCanvas({
       .then((res) => {
         if (!mounted || controller.signal.aborted) return;
         setSize({ w: res.cssWidth, h: res.cssHeight });
+        setHasTextLayer(res.hasTextLayer);
       })
       .catch((err: unknown) => {
         if (!mounted) return;
@@ -62,6 +69,19 @@ function ZoomedPageCanvas({
     };
   }, [pageNumber, pdfDoc, targetWidth]);
 
+  useEffect(() => {
+    const textEl = textLayerRef.current;
+    if (!textEl) return;
+    const q = searchQuery.trim().toLowerCase();
+    for (const span of textEl.querySelectorAll<HTMLSpanElement>('span')) {
+      if (q.length >= 2 && (span.textContent ?? '').toLowerCase().includes(q)) {
+        span.dataset.searchMatch = 'true';
+      } else {
+        delete span.dataset.searchMatch;
+      }
+    }
+  }, [hasTextLayer, searchQuery, size]);
+
   return (
     <div
       className="dogear-page-sheet relative shrink-0 shadow-md"
@@ -71,6 +91,9 @@ function ZoomedPageCanvas({
       <canvas ref={canvasRef} className="block" style={{ filter: 'var(--page-filter)' }} />
       <HighlightLayer highlights={highlights} />
       <div ref={textLayerRef} className="textLayer" />
+      {!hasTextLayer && ocrWords.length > 0 && (
+        <OcrTextOverlay words={ocrWords} searchQuery={searchQuery} />
+      )}
       <span className="pointer-events-none absolute bottom-2 right-3 text-[11px] font-medium text-[var(--text-secondary)] opacity-75">
         {pageNumber}
       </span>
@@ -85,6 +108,8 @@ interface ZoomedSpreadReaderProps {
   aspectRatio: number;
   zoom: number;
   highlightsByPage?: Map<number, Highlight[]>;
+  pageTexts?: Map<number, PageText>;
+  searchQuery?: string;
   onPageChange: (nextPage: number) => void;
   onFlipSound: () => void;
 }
@@ -96,6 +121,8 @@ export function ZoomedSpreadReader({
   aspectRatio,
   zoom,
   highlightsByPage,
+  pageTexts,
+  searchQuery,
   onPageChange,
   onFlipSound,
 }: ZoomedSpreadReaderProps) {
@@ -119,7 +146,6 @@ export function ZoomedSpreadReader({
   const visiblePages = getVisibleSpreadPages(currentPage, totalPages, isSinglePage);
   const basePageWidth = isSinglePage ? 420 : 460;
   const targetWidth = Math.round(basePageWidth * zoom);
-
   const step = isSinglePage ? 1 : 2;
 
   const handlePrev = () => {
@@ -222,6 +248,8 @@ export function ZoomedSpreadReader({
               targetWidth={targetWidth}
               aspectRatio={aspectRatio}
               highlights={highlightsByPage?.get(pageNum)}
+              ocrWords={pageTexts?.get(pageNum)?.words}
+              searchQuery={searchQuery}
             />
           ))}
         </div>

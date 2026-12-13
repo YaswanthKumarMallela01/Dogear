@@ -135,3 +135,31 @@ body {
 .textLayer br::selection {
   background: transparent;
 }
+
+.ocrTextLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  container-type: size;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.ocrTextLayer span {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.ocrTextLayer ::selection {
+  background: rgba(180, 120, 40, 0.28);
+}
+
+.textLayer span[data-search-match="true"] {
+  background-color: rgba(250, 204, 21, 0.42);
+  border-radius: 2px;
+}

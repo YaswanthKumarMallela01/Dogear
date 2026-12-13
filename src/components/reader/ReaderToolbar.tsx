@@ -8,6 +8,7 @@ import {
   Minimize2,
   Moon,
   RefreshCw,
+  ScanSearch,
   Search,
   Sun,
   Volume2,
@@ -30,6 +31,7 @@ interface ReaderToolbarProps {
   soundVolume: number;
   isFullscreen: boolean;
   hiddenInFullscreen: boolean;
+  ocrStatusText?: string | null;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error';
   saveError: string | null;
   onBack: () => void;
@@ -39,7 +41,7 @@ interface ReaderToolbarProps {
   onZoomReset: () => void;
   onToggleMagnifier: () => void;
   onToggleBookmark: () => void;
-  onOpenSidebar: (tab: 'toc' | 'bookmarks' | 'annotations') => void;
+  onOpenSidebar: (tab: 'toc' | 'bookmarks' | 'annotations' | 'search') => void;
   onThemeChange: (theme: ReaderTheme) => void;
   onToggleSound: () => void;
   onVolumeChange: (volume: number) => void;
@@ -59,6 +61,7 @@ export function ReaderToolbar({
   soundVolume,
   isFullscreen,
   hiddenInFullscreen,
+  ocrStatusText,
   saveStatus,
   saveError,
   onBack,
@@ -185,6 +188,16 @@ export function ReaderToolbar({
                 : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
             }`}
           >
+            <ScanSearch className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSidebar('search')}
+            aria-label="Search inside book"
+            title="Search book"
+            className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          >
             <Search className="h-4 w-4" aria-hidden="true" />
           </button>
 
@@ -310,6 +323,11 @@ export function ReaderToolbar({
             )}
           </button>
 
+          {ocrStatusText && (
+            <span className="rounded-md bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)]">
+              {ocrStatusText}
+            </span>
+          )}
           {saveStatus === 'saving' && (
             <span className="text-[11px] text-[var(--text-secondary)]">Saving...</span>
           )}
