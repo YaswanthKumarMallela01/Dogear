@@ -1,0 +1,243 @@
+import type { HabitGoalUnit, ReadingSession } from '../types/domain';
+import type { OutlineNode } from './pdfEngine';
+
+export interface DailyHabitDatum {
+  localDate: string;
+  label: string;
+  activeSeconds: number;
+  minutes: number;
+  pagesRead: number;
+  goalMet: boolean;
+}
+
+export interface StreakSummary {
+  currentStreak: number;
+  longestStreak: number;
+  todaySeconds: number;
+  todayMinutes: number;
+  todayPages: number;
+  todayGoalMet: boolean;
+}
+
+export interface ReadingEstimate {
+  secondsPerPage: number;
+  isCalibrated: boolean;
+  bookSecondsLeft: number;
+  chapterSecondsLeft: number | null;
+  chapterTitle: string | null;
+}
+
+/**
+ * Formats a calendar date in the user's local timezone as YYYY-MM-DD.
+ */
+export function getLocalDateKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function addDaysToLocalKey(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  dt.setDate(dt.getDate() + deltaDays);
+  return getLocalDateKey(dt);
+}
+
+export function isGoalMetForTotals(
+  activeSeconds: number,
+  pagesRead: number,
+  goalUnit: HabitGoalUnit,
+  goalTarget: number,
+): boolean {
+  const safeTarget = Math.max(1, goalTarget);
+  if (goalUnit === 'minutes') {
+    return activeSeconds >= safeTarget * 60;
+  }
+  return pagesRead >= safeTarget;
+}
+
+export function aggregateDailySessions(
+  sessions: ReadingSession[],
+): Map<string, { activeSeconds: number; pagesRead: number }> {
+  const totals = new Map<string, { activeSeconds: number; pagesRead: number }>();
+  for (const session of sessions) {
+    const existing = totals.get(session.localDate) ?? { activeSeconds: 0, pagesRead: 0 };
+    totals.set(session.localDate, {
+      activeSeconds: existing.activeSeconds + session.activeSeconds,
+      pagesRead: existing.pagesRead + session.pagesRead,
+    });
+  }
+  return totals;
+}
+
+export function computeStreaks(params: {
+  sessions: ReadingSession[];
+  goalUnit: HabitGoalUnit;
+  goalTarget: number;
+  todayDate?: Date;
+}): StreakSummary {
+  const todayKey = getLocalDateKey(params.todayDate);
+  const yesterdayKey = addDaysToLocalKey(todayKey, -1);
+  const dailyTotals = aggregateDailySessions(params.sessions);
+
+  const todayStats = dailyTotals.get(todayKey) ?? { activeSeconds: 0, pagesRead: 0 };
+  const todayGoalMet = isGoalMetForTotals(
+    todayStats.activeSeconds,
+    todayStats.pagesRead,
+    params.goalUnit,
+    params.goalTarget,
+  );
+
+  const metDays = Array.from(dailyTotals.entries())
+    .filter(([, totals]) =>
+      isGoalMetForTotals(totals.activeSeconds, totals.pagesRead, params.goalUnit, params.goalTarget),
+    )
+    .map(([dateKey]) => dateKey)
+    .sort();
+
+  const metSet = new Set(metDays);
+
+  let currentStreak = 0;
+  let cursor = metSet.has(todayKey) ? todayKey : metSet.has(yesterdayKey) ? yesterdayKey : null;
+  while (cursor && metSet.has(cursor)) {
+    currentStreak += 1;
+    cursor = addDaysToLocalKey(cursor, -1);
+  }
+
+  let longestStreak = 0;
+  let run = 0;
+  let prevDay: string | null = null;
+  for (const day of metDays) {
+    if (prevDay !== null && addDaysToLocalKey(prevDay, 1) === day) {
+      run += 1;
+    } else {
+      run = 1;
+    }
+    if (run > longestStreak) {
+      longestStreak = run;
+    }
+    prevDay = day;
+  }
+
+  return {
+    currentStreak,
+    longestStreak,
+    todaySeconds: todayStats.activeSeconds,
+    todayMinutes: Math.floor(todayStats.activeSeconds / 60),
+    todayPages: todayStats.pagesRead,
+    todayGoalMet,
+  };
+}
+
+export function buildLast30DaysChartData(params: {
+  sessions: ReadingSession[];
+  goalUnit: HabitGoalUnit;
+  goalTarget: number;
+  todayDate?: Date;
+}): DailyHabitDatum[] {
+  const todayKey = getLocalDateKey(params.todayDate);
+  const dailyTotals = aggregateDailySessions(params.sessions);
+  const days: DailyHabitDatum[] = [];
+
+  for (let offset = -29; offset <= 0; offset += 1) {
+    const key = addDaysToLocalKey(todayKey, offset);
+    const totals = dailyTotals.get(key) ?? { activeSeconds: 0, pagesRead: 0 };
+    const [, month, day] = key.split('-');
+    days.push({
+      localDate: key,
+      label: `${month}/${day}`,
+      activeSeconds: totals.activeSeconds,
+      minutes: Math.round((totals.activeSeconds / 60) * 10) / 10,
+      pagesRead: totals.pagesRead,
+      goalMet: isGoalMetForTotals(
+        totals.activeSeconds,
+        totals.pagesRead,
+        params.goalUnit,
+        params.goalTarget,
+      ),
+    });
+  }
+
+  return days;
+}
+
+function flattenOutline(nodes: OutlineNode[]): { title: string; pageNumber: number }[] {
+  const flat: { title: string; pageNumber: number }[] = [];
+  for (const node of nodes) {
+    if (node.pageNumber !== null) {
+      flat.push({ title: node.title, pageNumber: node.pageNumber });
+    }
+    if (node.children.length > 0) {
+      flat.push(...flattenOutline(node.children));
+    }
+  }
+  return flat.sort((a, b) => a.pageNumber - b.pageNumber);
+}
+
+const DEFAULT_SECONDS_PER_PAGE = 110;
+
+export function estimateReadingTimeLeft(params: {
+  sessions: ReadingSession[];
+  currentPage: number;
+  totalPages: number;
+  outline: OutlineNode[];
+}): ReadingEstimate {
+  let totalSeconds = 0;
+  let totalPagesRead = 0;
+
+  for (const s of params.sessions) {
+    totalSeconds += s.activeSeconds;
+    totalPagesRead += s.pagesRead;
+  }
+
+  const isCalibrated = totalPagesRead >= 3 && totalSeconds >= 30;
+  const rawPace = isCalibrated ? totalSeconds / totalPagesRead : DEFAULT_SECONDS_PER_PAGE;
+  const secondsPerPage = Math.min(600, Math.max(15, Math.round(rawPace)));
+
+  const remainingBookPages = Math.max(0, params.totalPages - params.currentPage);
+  const bookSecondsLeft = remainingBookPages * secondsPerPage;
+
+  const flatOutline = flattenOutline(params.outline);
+  let chapterTitle: string | null = null;
+  let chapterSecondsLeft: number | null = null;
+
+  if (flatOutline.length > 0) {
+    let activeIdx = -1;
+    for (let i = 0; i < flatOutline.length; i += 1) {
+      if (flatOutline[i].pageNumber <= params.currentPage) {
+        activeIdx = i;
+      } else {
+        break;
+      }
+    }
+
+    if (activeIdx >= 0) {
+      chapterTitle = flatOutline[activeIdx].title;
+      const nextChapter = flatOutline
+        .slice(activeIdx + 1)
+        .find((item) => item.pageNumber > params.currentPage);
+      const chapterEndPage = nextChapter ? nextChapter.pageNumber - 1 : params.totalPages;
+      const remainingChapterPages = Math.max(0, chapterEndPage - params.currentPage);
+      chapterSecondsLeft = remainingChapterPages * secondsPerPage;
+    }
+  }
+
+  return {
+    secondsPerPage,
+    isCalibrated,
+    bookSecondsLeft,
+    chapterSecondsLeft,
+    chapterTitle,
+  };
+}
+
+export function formatDurationShort(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  if (safe < 60) return '< 1 min';
+  const totalMinutes = Math.round(safe / 60);
+  if (totalMinutes < 60) return `${totalMinutes} min`;
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+}
