@@ -191,8 +191,8 @@ export function ZoomedSpreadReader({
   };
 
   return (
-    <div className="relative flex w-full flex-1 flex-col overflow-hidden">
-      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-1.5 text-xs text-[var(--text-secondary)]">
+    <div className="relative flex h-full w-full flex-1 flex-col overflow-hidden">
+      <div className="z-20 flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-1.5 text-xs text-[var(--text-secondary)]">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -203,6 +203,11 @@ export function ZoomedSpreadReader({
             <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Prev
           </button>
+          <span className="font-medium text-[var(--text-primary)]">
+            {visiblePages.length === 2
+              ? `Pages ${visiblePages[0]}–${visiblePages[1]} of ${totalPages}`
+              : `Page ${visiblePages[0]} of ${totalPages}`}
+          </span>
           <button
             type="button"
             onClick={handleNext}
@@ -229,6 +234,29 @@ export function ZoomedSpreadReader({
           <span>{panToolActive ? 'Pan mode (drag)' : 'Select text (drag)'}</span>
         </button>
       </div>
+
+      {/* Persistent floating arrows so page turning always remains accessible when zoomed or in fullscreen */}
+      <button
+        type="button"
+        onClick={handlePrev}
+        disabled={visiblePages[0] <= 1}
+        aria-label="Previous page"
+        title="Previous page (Left arrow)"
+        className="absolute left-3 top-1/2 z-30 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 text-[var(--text-primary)] shadow-md backdrop-blur-xs transition hover:bg-[var(--bg-elevated)] disabled:pointer-events-none disabled:opacity-25 sm:h-11 sm:w-11"
+      >
+        <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+      </button>
+
+      <button
+        type="button"
+        onClick={handleNext}
+        disabled={visiblePages[visiblePages.length - 1] >= totalPages}
+        aria-label="Next page"
+        title="Next page (Right arrow)"
+        className="absolute right-3 top-1/2 z-30 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 text-[var(--text-primary)] shadow-md backdrop-blur-xs transition hover:bg-[var(--bg-elevated)] disabled:pointer-events-none disabled:opacity-25 sm:h-11 sm:w-11"
+      >
+        <ChevronRight className="h-5 w-5" aria-hidden="true" />
+      </button>
 
       <div
         ref={scrollContainerRef}

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { clampVolume, createPageTurnAudio } from './audio';
+import {
+  clampVolume,
+  createPageTurnAudio,
+  findAudibleStartOffsetSeconds,
+} from './audio';
 
 describe('audio', () => {
   it('clamps volume cleanly between 0 and 1', () => {
@@ -9,7 +13,15 @@ describe('audio', () => {
     expect(clampVolume(Number.NaN)).toBe(0.5);
   });
 
-  it('plays audio only when enabled and volume > 0', () => {
+  it('trims leading silence from audio buffers', () => {
+    const samples = new Float32Array(1000);
+    // First 500 samples silent, signal starts at sample 500 (0.5s at 1000Hz)
+    samples[500] = 0.25;
+    const offset = findAudibleStartOffsetSeconds(samples, 1000);
+    expect(offset).toBeCloseTo(0.496, 3);
+  });
+
+  it('plays fallback audio only when enabled and volume > 0', () => {
     const playMock = vi.fn().mockResolvedValue(undefined);
     const createdInstance = {
       preload: '',

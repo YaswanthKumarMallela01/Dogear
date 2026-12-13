@@ -96,7 +96,7 @@ export function FlipBookReader({
       layout: 'auto',
       cover: false,
       startPage: Math.min(Math.max(0, lastReportedPageRef.current - 1), slotElements.length - 1),
-      flipDuration: 650,
+      flipDuration: 450,
       click: 'edges',
       drag: true,
       swipe: false,
@@ -112,10 +112,15 @@ export function FlipBookReader({
       setPageRenderWidth(Math.max(320, Math.round(book.rect.pageWidth || baseWidth)));
     });
 
+    const unsubState = book.on('changeState', (event) => {
+      if (event.state === 'flipping') {
+        onFlipSoundRef.current();
+      }
+    });
+
     const unsubFlip = book.on('flip', (event) => {
       const nextOneBased = event.page + 1;
       lastReportedPageRef.current = nextOneBased;
-      onFlipSoundRef.current();
       onPageChangeRef.current(nextOneBased);
     });
 
@@ -126,6 +131,7 @@ export function FlipBookReader({
 
     return () => {
       unsubInit();
+      unsubState();
       unsubFlip();
       unsubOrientation();
       book.destroy();
@@ -157,13 +163,14 @@ export function FlipBookReader({
   };
 
   return (
-    <div className="relative flex w-full flex-1 items-center justify-center px-2 py-4 sm:px-10">
+    <div className="relative flex h-full w-full flex-1 items-center justify-center px-2 py-3 sm:px-14">
       <button
         type="button"
         onClick={handlePrev}
         disabled={currentPage <= 1}
         aria-label="Previous page"
-        className="z-20 mr-2 hidden h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm transition hover:bg-[var(--bg-elevated)] disabled:opacity-30 sm:flex"
+        title="Previous page (Left arrow)"
+        className="absolute left-2 top-1/2 z-30 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 text-[var(--text-primary)] shadow-md backdrop-blur-xs transition hover:bg-[var(--bg-elevated)] disabled:pointer-events-none disabled:opacity-25 sm:left-4 sm:h-11 sm:w-11"
       >
         <ChevronLeft className="h-5 w-5" aria-hidden="true" />
       </button>
@@ -171,33 +178,13 @@ export function FlipBookReader({
       <div className="relative flex w-full max-w-5xl flex-col items-center justify-center">
         <div
           ref={stageRef}
-          className="relative mx-auto h-[68vh] min-h-[420px] w-full max-w-[1040px] select-none"
+          className="relative mx-auto h-[68vh] min-h-[400px] w-full max-w-[1040px] select-none"
         />
 
-        <div className="mt-3 flex items-center gap-4 sm:hidden">
-          <button
-            type="button"
-            onClick={handlePrev}
-            disabled={currentPage <= 1}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium disabled:opacity-40"
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-            Prev
-          </button>
-          <span className="text-xs text-[var(--text-secondary)]">
-            {isPortrait
-              ? `Page ${currentPage} of ${totalPages}`
-              : `Pages ${currentPage}–${Math.min(totalPages, currentPage + 1)} of ${totalPages}`}
-          </span>
-          <button
-            type="button"
-            onClick={handleNext}
-            disabled={currentPage >= totalPages}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium disabled:opacity-40"
-          >
-            Next
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          </button>
+        <div className="mt-2 text-center text-[11px] text-[var(--text-secondary)] sm:hidden">
+          {isPortrait
+            ? `Page ${currentPage} of ${totalPages}`
+            : `Pages ${currentPage}–${Math.min(totalPages, currentPage + 1)} of ${totalPages}`}
         </div>
       </div>
 
@@ -206,7 +193,8 @@ export function FlipBookReader({
         onClick={handleNext}
         disabled={currentPage >= totalPages}
         aria-label="Next page"
-        className="z-20 ml-2 hidden h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm transition hover:bg-[var(--bg-elevated)] disabled:opacity-30 sm:flex"
+        title="Next page (Right arrow)"
+        className="absolute right-2 top-1/2 z-30 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 text-[var(--text-primary)] shadow-md backdrop-blur-xs transition hover:bg-[var(--bg-elevated)] disabled:pointer-events-none disabled:opacity-25 sm:right-4 sm:h-11 sm:w-11"
       >
         <ChevronRight className="h-5 w-5" aria-hidden="true" />
       </button>
