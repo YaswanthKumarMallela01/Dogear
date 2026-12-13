@@ -1,20 +1,29 @@
 import { useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
+  ListTree,
   Maximize2,
   Minimize2,
   Moon,
   RefreshCw,
+  Search,
   Sun,
   Volume2,
   VolumeX,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
+import { MAX_ZOOM, MIN_ZOOM } from '../../lib/zoom';
 import type { ReaderTheme } from '../../types/domain';
 
 interface ReaderToolbarProps {
   title: string;
   currentPage: number;
   totalPages: number;
+  zoom: number;
+  magnifierEnabled: boolean;
+  isPageBookmarked: boolean;
   theme: ReaderTheme;
   soundEnabled: boolean;
   soundVolume: number;
@@ -24,6 +33,12 @@ interface ReaderToolbarProps {
   saveError: string | null;
   onBack: () => void;
   onJumpToPage: (page: number) => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onZoomReset: () => void;
+  onToggleMagnifier: () => void;
+  onToggleBookmark: () => void;
+  onOpenSidebar: (tab: 'toc' | 'bookmarks') => void;
   onThemeChange: (theme: ReaderTheme) => void;
   onToggleSound: () => void;
   onVolumeChange: (volume: number) => void;
@@ -35,6 +50,9 @@ export function ReaderToolbar({
   title,
   currentPage,
   totalPages,
+  zoom,
+  magnifierEnabled,
+  isPageBookmarked,
   theme,
   soundEnabled,
   soundVolume,
@@ -44,6 +62,12 @@ export function ReaderToolbar({
   saveError,
   onBack,
   onJumpToPage,
+  onZoomIn,
+  onZoomOut,
+  onZoomReset,
+  onToggleMagnifier,
+  onToggleBookmark,
+  onOpenSidebar,
   onThemeChange,
   onToggleSound,
   onVolumeChange,
@@ -75,8 +99,8 @@ export function ReaderToolbar({
         hiddenInFullscreen ? 'pointer-events-none -translate-y-full opacity-0' : 'translate-y-0 opacity-100'
       }`}
     >
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2">
+        <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={onBack}
@@ -86,7 +110,7 @@ export function ReaderToolbar({
             <span>Library</span>
           </button>
 
-          <h1 className="max-w-[200px] truncate text-sm font-semibold sm:max-w-xs">{title}</h1>
+          <h1 className="max-w-[160px] truncate text-sm font-semibold sm:max-w-[220px]">{title}</h1>
         </div>
 
         <form onSubmit={handleJumpSubmit} className="flex items-center gap-1.5 text-xs">
@@ -100,7 +124,7 @@ export function ReaderToolbar({
             max={totalPages}
             value={inputValue}
             onChange={(e) => setDraft({ syncedPage: currentPage, text: e.target.value })}
-            className="w-16 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-center text-xs outline-none focus:border-[var(--accent-primary)]"
+            className="w-14 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-center text-xs outline-none focus:border-[var(--accent-primary)]"
           />
           <span className="text-[var(--text-secondary)]">of {totalPages}</span>
           <button
@@ -111,7 +135,86 @@ export function ReaderToolbar({
           </button>
         </form>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Zoom controls */}
+          <div
+            className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 text-xs"
+            role="group"
+            aria-label="Zoom controls"
+          >
+            <button
+              type="button"
+              onClick={onZoomOut}
+              disabled={zoom <= MIN_ZOOM}
+              aria-label="Zoom out"
+              title="Zoom out (-)"
+              className="rounded-md p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+            >
+              <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={onZoomReset}
+              title="Reset zoom (0)"
+              className="min-w-[44px] px-1.5 text-center font-medium text-[var(--text-primary)]"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={onZoomIn}
+              disabled={zoom >= MAX_ZOOM}
+              aria-label="Zoom in"
+              title="Zoom in (+)"
+              className="rounded-md p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+            >
+              <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleMagnifier}
+            aria-pressed={magnifierEnabled}
+            aria-label="Toggle magnifying lens"
+            title="Magnifying lens (M)"
+            className={`rounded-lg border p-1.5 transition ${
+              magnifierEnabled
+                ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleBookmark}
+            aria-pressed={isPageBookmarked}
+            aria-label={isPageBookmarked ? 'Remove bookmark for this page' : 'Bookmark this page'}
+            title={isPageBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+            className={`rounded-lg border p-1.5 transition ${
+              isPageBookmarked
+                ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Bookmark
+              className={`h-4 w-4 ${isPageBookmarked ? 'fill-current' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSidebar('toc')}
+            aria-label="Table of contents and bookmarks"
+            title="Contents & Bookmarks"
+            className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          >
+            <ListTree className="h-4 w-4" aria-hidden="true" />
+          </button>
+
           <div
             className="flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-0.5 text-xs"
             role="group"
@@ -128,7 +231,7 @@ export function ReaderToolbar({
               }`}
             >
               <Sun className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden md:inline">Day</span>
+              <span className="hidden lg:inline">Day</span>
             </button>
             <button
               type="button"
@@ -153,11 +256,11 @@ export function ReaderToolbar({
               }`}
             >
               <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden md:inline">Night</span>
+              <span className="hidden lg:inline">Night</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] px-2 py-1">
+          <div className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] px-2 py-1">
             <button
               type="button"
               onClick={onToggleSound}
@@ -178,7 +281,7 @@ export function ReaderToolbar({
               value={soundEnabled ? soundVolume : 0}
               aria-label="Page turn sound volume"
               onChange={(e) => onVolumeChange(Number.parseFloat(e.target.value))}
-              className="w-16 accent-[var(--accent-primary)]"
+              className="hidden w-14 accent-[var(--accent-primary)] sm:block"
             />
           </div>
 

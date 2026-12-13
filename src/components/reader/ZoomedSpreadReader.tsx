@@ -1,0 +1,223 @@
+import { useEffect, useRef, useState } from 'react';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { ChevronLeft, ChevronRight, Hand } from 'lucide-react';
+import { renderPdfPageToSharpCanvas } from '../../lib/pdfEngine';
+import { getVisibleSpreadPages } from '../../lib/zoom';
+
+interface ZoomedPageCanvasProps {
+  pdfDoc: PDFDocumentProxy;
+  pageNumber: number;
+  targetWidth: number;
+  aspectRatio: number;
+}
+
+function ZoomedPageCanvas({
+  pdfDoc,
+  pageNumber,
+  targetWidth,
+  aspectRatio,
+}: ZoomedPageCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const textLayerRef = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState<{ w: number; h: number }>({
+    w: targetWidth,
+    h: Math.round(targetWidth / Math.max(0.4, aspectRatio)),
+  });
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const textEl = textLayerRef.current;
+    if (!canvas) return;
+
+    const controller = new AbortController();
+    let mounted = true;
+
+    renderPdfPageToSharpCanvas({
+      pdfDoc,
+      pageNumber,
+      targetCssWidth: targetWidth,
+      canvas,
+      textLayerContainer: textEl,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!mounted || controller.signal.aborted) return;
+        setSize({ w: res.cssWidth, h: res.cssHeight });
+      })
+      .catch((err: unknown) => {
+        if (!mounted) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      });
+
+    return () => {
+      mounted = false;
+      controller.abort();
+      canvas.width = 0;
+      canvas.height = 0;
+      if (textEl) textEl.innerHTML = '';
+    };
+  }, [pageNumber, pdfDoc, targetWidth]);
+
+  return (
+    <div
+      className="dogear-page-sheet relative shrink-0 shadow-md"
+      data-page-number={pageNumber}
+      style={{ width: `${size.w}px`, height: `${size.h}px` }}
+    >
+      <canvas ref={canvasRef} className="block" style={{ filter: 'var(--page-filter)' }} />
+      <div ref={textLayerRef} className="textLayer" />
+      <span className="pointer-events-none absolute bottom-2 right-3 text-[11px] font-medium text-[var(--text-secondary)] opacity-75">
+        {pageNumber}
+      </span>
+    </div>
+  );
+}
+
+interface ZoomedSpreadReaderProps {
+  pdfDoc: PDFDocumentProxy;
+  totalPages: number;
+  currentPage: number;
+  aspectRatio: number;
+  zoom: number;
+  onPageChange: (nextPage: number) => void;
+  onFlipSound: () => void;
+}
+
+export function ZoomedSpreadReader({
+  pdfDoc,
+  totalPages,
+  currentPage,
+  aspectRatio,
+  zoom,
+  onPageChange,
+  onFlipSound,
+}: ZoomedSpreadReaderProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [isSinglePage, setIsSinglePage] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 900,
+  );
+  const [panToolActive, setPanToolActive] = useState(false);
+  const dragOriginRef = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(
+    null,
+  );
+
+  useEffect(() => {
+    const onResize = () => {
+      setIsSinglePage(window.innerWidth < 900);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const visiblePages = getVisibleSpreadPages(currentPage, totalPages, isSinglePage);
+  const basePageWidth = isSinglePage ? 420 : 460;
+  const targetWidth = Math.round(basePageWidth * zoom);
+
+  const step = isSinglePage ? 1 : 2;
+
+  const handlePrev = () => {
+    const prev = Math.max(1, visiblePages[0] - step);
+    if (prev !== currentPage) {
+      onFlipSound();
+      onPageChange(prev);
+      scrollContainerRef.current?.scrollTo({ top: 0, left: 0 });
+    }
+  };
+
+  const handleNext = () => {
+    const next = Math.min(totalPages, visiblePages[0] + step);
+    if (next !== currentPage) {
+      onFlipSound();
+      onPageChange(next);
+      scrollContainerRef.current?.scrollTo({ top: 0, left: 0 });
+    }
+  };
+
+  return (
+    <div className="relative flex w-full flex-1 flex-col overflow-hidden">
+      <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-1.5 text-xs text-[var(--text-secondary)]">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handlePrev}
+            disabled={visiblePages[0] <= 1}
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-primary)] disabled:opacity-40"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Prev
+          </button>
+          <button
+            type="button"
+            onClick={handleNext}
+            disabled={visiblePages[visiblePages.length - 1] >= totalPages}
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-primary)] disabled:opacity-40"
+          >
+            Next
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setPanToolActive((p) => !p)}
+          aria-pressed={panToolActive}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium transition ${
+            panToolActive
+              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+          }`}
+          title="Toggle drag-to-pan (turn off to select text)"
+        >
+          <Hand className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{panToolActive ? 'Pan mode (drag)' : 'Select text (drag)'}</span>
+        </button>
+      </div>
+
+      <div
+        ref={scrollContainerRef}
+        onMouseDown={(e) => {
+          if (!panToolActive && e.button !== 1) return;
+          const el = scrollContainerRef.current;
+          if (!el) return;
+          e.preventDefault();
+          dragOriginRef.current = {
+            x: e.clientX,
+            y: e.clientY,
+            scrollLeft: el.scrollLeft,
+            scrollTop: el.scrollTop,
+          };
+        }}
+        onMouseMove={(e) => {
+          const origin = dragOriginRef.current;
+          const el = scrollContainerRef.current;
+          if (!origin || !el) return;
+          el.scrollLeft = origin.scrollLeft - (e.clientX - origin.x);
+          el.scrollTop = origin.scrollTop - (e.clientY - origin.y);
+        }}
+        onMouseUp={() => {
+          dragOriginRef.current = null;
+        }}
+        onMouseLeave={() => {
+          dragOriginRef.current = null;
+        }}
+        className={`flex-1 overflow-auto p-6 ${panToolActive ? 'cursor-grab active:cursor-grabbing' : ''}`}
+      >
+        <div
+          className={`mx-auto flex w-max items-start gap-2 ${
+            panToolActive ? 'pointer-events-none select-none' : ''
+          }`}
+        >
+          {visiblePages.map((pageNum) => (
+            <ZoomedPageCanvas
+              key={pageNum}
+              pdfDoc={pdfDoc}
+              pageNumber={pageNum}
+              targetWidth={targetWidth}
+              aspectRatio={aspectRatio}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,15 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Loader2, RefreshCw } from 'lucide-react';
 import { createPageTurnAudio } from '../lib/audio';
+import { deleteBookmark, fetchBookmarks, upsertBookmark } from '../lib/bookmarksApi';
 import { loadBookPdfBytes, type BookWithProgress } from '../lib/libraryApi';
-import { getPageAspectRatio, openPdfDocument } from '../lib/pdfEngine';
+import {
+  extractPdfOutline,
+  getPageAspectRatio,
+  openPdfDocument,
+  type OutlineNode,
+} from '../lib/pdfEngine';
 import { fetchBookProgress, saveBookProgress } from '../lib/progressApi';
 import { createDefaultUserSettings, fetchUserSettings, saveUserSettings } from '../lib/settingsApi';
-import type { ReaderTheme, UserSettings } from '../types/domain';
+import { MIN_ZOOM, stepZoom } from '../lib/zoom';
+import type { Bookmark, ReaderTheme, UserSettings } from '../types/domain';
 import { FlipBookReader, type FlipBookHandle } from '../components/reader/FlipBookReader';
+import { MagnifierLens } from '../components/reader/MagnifierLens';
+import { ReaderSidebar, type ReaderSidebarTab } from '../components/reader/ReaderSidebar';
 import { ReaderToolbar } from '../components/reader/ReaderToolbar';
+import { ZoomedSpreadReader } from '../components/reader/ZoomedSpreadReader';
 
 interface ReaderPageProps {
   user: User;
@@ -19,6 +29,7 @@ interface ReaderPageProps {
 
 export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const stageContainerRef = useRef<HTMLElement | null>(null);
   const flipBookRef = useRef<FlipBookHandle | null>(null);
   const audioRef = useRef(createPageTurnAudio());
   const hideTimerRef = useRef<number | null>(null);
@@ -29,6 +40,13 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
   const [aspectRatio, setAspectRatio] = useState(0.72);
   const [currentPage, setCurrentPage] = useState(book.progress?.currentPage ?? 1);
   const [settings, setSettings] = useState<UserSettings>(() => createDefaultUserSettings(user.id));
+
+  const [zoom, setZoom] = useState(MIN_ZOOM);
+  const [magnifierEnabled, setMagnifierEnabled] = useState(false);
+  const [outline, setOutline] = useState<OutlineNode[]>([]);
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarTab, setSidebarTab] = useState<ReaderSidebarTab>('toc');
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -41,11 +59,13 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
 
   const currentPageRef = useRef(currentPage);
   const settingsRef = useRef(settings);
+  const zoomRef = useRef(zoom);
 
   useEffect(() => {
     currentPageRef.current = currentPage;
     settingsRef.current = settings;
-  }, [currentPage, settings]);
+    zoomRef.current = zoom;
+  }, [currentPage, settings, zoom]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
@@ -59,10 +79,14 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
       loadBookPdfBytes({ userId: user.id, book }),
       fetchBookProgress(user.id, book.id).catch(() => null),
       fetchUserSettings(user.id).catch(() => createDefaultUserSettings(user.id)),
+      fetchBookmarks(user.id, book.id).catch(() => [] as Bookmark[]),
     ])
-      .then(async ([loadedPdf, remoteProgress, remoteSettings]) => {
+      .then(async ([loadedPdf, remoteProgress, remoteSettings, remoteBookmarks]) => {
         openedDoc = await openPdfDocument(loadedPdf.bytes);
-        const ratio = await getPageAspectRatio(openedDoc, 1);
+        const [ratio, toc] = await Promise.all([
+          getPageAspectRatio(openedDoc, 1),
+          extractPdfOutline(openedDoc).catch(() => [] as OutlineNode[]),
+        ]);
 
         if (!active) {
           await openedDoc.destroy();
@@ -82,6 +106,8 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
         setPdfDoc(openedDoc);
         setTotalPages(openedDoc.numPages);
         setAspectRatio(ratio);
+        setOutline(toc);
+        setBookmarks(remoteBookmarks);
         setCurrentPage(resumePage);
         setSettings(remoteSettings);
         setLoadError(null);
@@ -151,6 +177,47 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
     }
   }, []);
 
+  const currentBookmark = useMemo(
+    () => bookmarks.find((bm) => bm.pageNumber === currentPage) ?? null,
+    [bookmarks, currentPage],
+  );
+
+  const handleToggleBookmark = async () => {
+    setSaveStatus('saving');
+    setSaveError(null);
+    try {
+      if (currentBookmark) {
+        await deleteBookmark(user.id, currentBookmark.id);
+        setBookmarks((prev) => prev.filter((item) => item.id !== currentBookmark.id));
+      } else {
+        const created = await upsertBookmark({
+          userId: user.id,
+          bookId: book.id,
+          pageNumber: currentPage,
+        });
+        setBookmarks((prev) =>
+          [...prev.filter((item) => item.id !== created.id), created].sort(
+            (a, b) => a.pageNumber - b.pageNumber,
+          ),
+        );
+      }
+      setSaveStatus('saved');
+    } catch (err: unknown) {
+      setSaveStatus('error');
+      setSaveError(err instanceof Error ? err.message : 'Failed to update bookmark.');
+    }
+  };
+
+  const handleDeleteBookmark = async (bookmarkId: string) => {
+    try {
+      await deleteBookmark(user.id, bookmarkId);
+      setBookmarks((prev) => prev.filter((item) => item.id !== bookmarkId));
+    } catch (err: unknown) {
+      setSaveStatus('error');
+      setSaveError(err instanceof Error ? err.message : 'Failed to delete bookmark.');
+    }
+  };
+
   const handleToggleFullscreen = useCallback(async () => {
     const el = rootRef.current;
     try {
@@ -211,6 +278,22 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
     };
   }, [isFullscreen]);
 
+  // Ctrl+scroll zoom on reader stage.
+  useEffect(() => {
+    const stageEl = stageContainerRef.current;
+    if (!stageEl) return;
+
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      setZoom((prev) => stepZoom(prev, event.deltaY < 0 ? 1 : -1));
+    };
+
+    stageEl.addEventListener('wheel', onWheel, { passive: false });
+    return () => stageEl.removeEventListener('wheel', onWheel);
+  }, [loading]);
+
+  // Keyboard shortcuts: arrows, zoom (+/-/0), magnifier (M), fullscreen (F/Esc).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -226,25 +309,51 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
 
       if (event.key === 'ArrowRight') {
         event.preventDefault();
-        flipBookRef.current?.flipNext();
+        if (zoomRef.current > MIN_ZOOM) {
+          const step = window.innerWidth < 900 ? 1 : 2;
+          setCurrentPage((prev) => Math.min(totalPages, prev + step));
+        } else {
+          flipBookRef.current?.flipNext();
+        }
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        flipBookRef.current?.flipPrev();
+        if (zoomRef.current > MIN_ZOOM) {
+          const step = window.innerWidth < 900 ? 1 : 2;
+          setCurrentPage((prev) => Math.max(1, prev - step));
+        } else {
+          flipBookRef.current?.flipPrev();
+        }
+      } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        setZoom((prev) => stepZoom(prev, 1));
+      } else if (event.key === '-') {
+        event.preventDefault();
+        setZoom((prev) => stepZoom(prev, -1));
+      } else if (event.key === '0') {
+        event.preventDefault();
+        setZoom(MIN_ZOOM);
+      } else if (event.key === 'm' || event.key === 'M') {
+        event.preventDefault();
+        setMagnifierEnabled((prev) => !prev);
       } else if (event.key === 'f' || event.key === 'F') {
         event.preventDefault();
         void handleToggleFullscreen();
-      } else if (event.key === 'Escape' && isFullscreen) {
-        if (document.fullscreenElement && document.exitFullscreen) {
-          void document.exitFullscreen();
-        } else {
-          setIsFullscreen(false);
+      } else if (event.key === 'Escape') {
+        if (sidebarOpen) {
+          setSidebarOpen(false);
+        } else if (isFullscreen) {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            void document.exitFullscreen();
+          } else {
+            setIsFullscreen(false);
+          }
         }
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleFullscreen, isFullscreen]);
+  }, [handleToggleFullscreen, isFullscreen, sidebarOpen, totalPages]);
 
   const handlePlaySound = useCallback(() => {
     audioRef.current.play(settings.soundEnabled, settings.soundVolume);
@@ -264,6 +373,9 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
         title={book.title}
         currentPage={currentPage}
         totalPages={totalPages}
+        zoom={zoom}
+        magnifierEnabled={magnifierEnabled}
+        isPageBookmarked={Boolean(currentBookmark)}
         theme={settings.theme}
         soundEnabled={settings.soundEnabled}
         soundVolume={settings.soundVolume}
@@ -273,6 +385,15 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
         saveError={saveError}
         onBack={handleBack}
         onJumpToPage={setCurrentPage}
+        onZoomIn={() => setZoom((prev) => stepZoom(prev, 1))}
+        onZoomOut={() => setZoom((prev) => stepZoom(prev, -1))}
+        onZoomReset={() => setZoom(MIN_ZOOM)}
+        onToggleMagnifier={() => setMagnifierEnabled((prev) => !prev)}
+        onToggleBookmark={() => void handleToggleBookmark()}
+        onOpenSidebar={(tab) => {
+          setSidebarTab(tab);
+          setSidebarOpen(true);
+        }}
         onThemeChange={(theme: ReaderTheme) => void updateSettings((prev) => ({ ...prev, theme }))}
         onToggleSound={() =>
           void updateSettings((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))
@@ -315,18 +436,54 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
           </div>
         </div>
       ) : (
-        <main className="flex flex-1 flex-col items-center justify-center overflow-hidden">
-          <FlipBookReader
-            ref={flipBookRef}
+        <main
+          ref={stageContainerRef}
+          className="relative flex flex-1 flex-col items-center justify-center overflow-hidden"
+        >
+          {zoom <= MIN_ZOOM ? (
+            <FlipBookReader
+              ref={flipBookRef}
+              pdfDoc={pdfDoc}
+              totalPages={totalPages}
+              currentPage={currentPage}
+              aspectRatio={aspectRatio}
+              onPageChange={setCurrentPage}
+              onFlipSound={handlePlaySound}
+            />
+          ) : (
+            <ZoomedSpreadReader
+              pdfDoc={pdfDoc}
+              totalPages={totalPages}
+              currentPage={currentPage}
+              aspectRatio={aspectRatio}
+              zoom={zoom}
+              onPageChange={setCurrentPage}
+              onFlipSound={handlePlaySound}
+            />
+          )}
+
+          <MagnifierLens
+            enabled={magnifierEnabled}
             pdfDoc={pdfDoc}
-            totalPages={totalPages}
-            currentPage={currentPage}
-            aspectRatio={aspectRatio}
-            onPageChange={setCurrentPage}
-            onFlipSound={handlePlaySound}
+            containerRef={stageContainerRef}
           />
         </main>
       )}
+
+      <ReaderSidebar
+        open={sidebarOpen}
+        activeTab={sidebarTab}
+        outline={outline}
+        bookmarks={bookmarks}
+        currentPage={currentPage}
+        onTabChange={setSidebarTab}
+        onClose={() => setSidebarOpen(false)}
+        onJumpToPage={(page) => {
+          setCurrentPage(page);
+          setSidebarOpen(false);
+        }}
+        onDeleteBookmark={(id) => void handleDeleteBookmark(id)}
+      />
     </div>
   );
 }
