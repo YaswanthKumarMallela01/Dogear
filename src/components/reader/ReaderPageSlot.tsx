@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { renderPdfPageToImageAndText } from '../../lib/pdfEngine';
+import type { Highlight } from '../../types/domain';
+import { HighlightLayer } from './HighlightLayer';
 
 interface ReaderPageSlotProps {
   pdfDoc: PDFDocumentProxy;
   pageNumber: number;
   isActive: boolean;
   targetWidth: number;
+  highlights?: Highlight[];
 }
 
 export function ReaderPageSlot({
@@ -14,6 +17,7 @@ export function ReaderPageSlot({
   pageNumber,
   isActive,
   targetWidth,
+  highlights = [],
 }: ReaderPageSlotProps) {
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const activeUrlRef = useRef<string | null>(null);
@@ -90,6 +94,7 @@ export function ReaderPageSlot({
         </div>
       )}
 
+      <HighlightLayer highlights={highlights} />
       <div ref={textLayerRef} className="textLayer" />
 
       <span className="pointer-events-none absolute bottom-2 right-3 text-[10px] font-medium text-[var(--text-secondary)] opacity-70">

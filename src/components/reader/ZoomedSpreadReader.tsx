@@ -3,12 +3,15 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ChevronLeft, ChevronRight, Hand } from 'lucide-react';
 import { renderPdfPageToSharpCanvas } from '../../lib/pdfEngine';
 import { getVisibleSpreadPages } from '../../lib/zoom';
+import type { Highlight } from '../../types/domain';
+import { HighlightLayer } from './HighlightLayer';
 
 interface ZoomedPageCanvasProps {
   pdfDoc: PDFDocumentProxy;
   pageNumber: number;
   targetWidth: number;
   aspectRatio: number;
+  highlights?: Highlight[];
 }
 
 function ZoomedPageCanvas({
@@ -16,6 +19,7 @@ function ZoomedPageCanvas({
   pageNumber,
   targetWidth,
   aspectRatio,
+  highlights = [],
 }: ZoomedPageCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
@@ -65,6 +69,7 @@ function ZoomedPageCanvas({
       style={{ width: `${size.w}px`, height: `${size.h}px` }}
     >
       <canvas ref={canvasRef} className="block" style={{ filter: 'var(--page-filter)' }} />
+      <HighlightLayer highlights={highlights} />
       <div ref={textLayerRef} className="textLayer" />
       <span className="pointer-events-none absolute bottom-2 right-3 text-[11px] font-medium text-[var(--text-secondary)] opacity-75">
         {pageNumber}
@@ -79,6 +84,7 @@ interface ZoomedSpreadReaderProps {
   currentPage: number;
   aspectRatio: number;
   zoom: number;
+  highlightsByPage?: Map<number, Highlight[]>;
   onPageChange: (nextPage: number) => void;
   onFlipSound: () => void;
 }
@@ -89,6 +95,7 @@ export function ZoomedSpreadReader({
   currentPage,
   aspectRatio,
   zoom,
+  highlightsByPage,
   onPageChange,
   onFlipSound,
 }: ZoomedSpreadReaderProps) {
@@ -214,6 +221,7 @@ export function ZoomedSpreadReader({
               pageNumber={pageNum}
               targetWidth={targetWidth}
               aspectRatio={aspectRatio}
+              highlights={highlightsByPage?.get(pageNum)}
             />
           ))}
         </div>

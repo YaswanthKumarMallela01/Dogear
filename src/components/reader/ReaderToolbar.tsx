@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   Bookmark,
+  Highlighter,
   ListTree,
   Maximize2,
   Minimize2,
@@ -38,7 +39,7 @@ interface ReaderToolbarProps {
   onZoomReset: () => void;
   onToggleMagnifier: () => void;
   onToggleBookmark: () => void;
-  onOpenSidebar: (tab: 'toc' | 'bookmarks') => void;
+  onOpenSidebar: (tab: 'toc' | 'bookmarks' | 'annotations') => void;
   onThemeChange: (theme: ReaderTheme) => void;
   onToggleSound: () => void;
   onVolumeChange: (volume: number) => void;
@@ -213,6 +214,16 @@ export function ReaderToolbar({
             className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           >
             <ListTree className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSidebar('annotations')}
+            aria-label="Highlights and notes"
+            title="Highlights & Notes"
+            className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          >
+            <Highlighter className="h-4 w-4" aria-hidden="true" />
           </button>
 
           <div

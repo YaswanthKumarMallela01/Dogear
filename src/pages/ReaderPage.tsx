@@ -2,9 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Loader2, RefreshCw } from 'lucide-react';
+import {
+  createHighlight,
+  createNote,
+  deleteHighlight,
+  deleteNote,
+  fetchBookAnnotations,
+  updateHighlightColor,
+  updateNote,
+} from '../lib/annotationsApi';
 import { createPageTurnAudio } from '../lib/audio';
 import { deleteBookmark, fetchBookmarks, upsertBookmark } from '../lib/bookmarksApi';
+import { captureSelectionFromDocument, type CapturedSelection } from '../lib/coordinates';
 import { loadBookPdfBytes, type BookWithProgress } from '../lib/libraryApi';
+import { downloadMarkdownFile, formatAnnotationsMarkdown } from '../lib/markdownExport';
 import {
   extractPdfOutline,
   getPageAspectRatio,
@@ -14,11 +25,19 @@ import {
 import { fetchBookProgress, saveBookProgress } from '../lib/progressApi';
 import { createDefaultUserSettings, fetchUserSettings, saveUserSettings } from '../lib/settingsApi';
 import { MIN_ZOOM, stepZoom } from '../lib/zoom';
-import type { Bookmark, ReaderTheme, UserSettings } from '../types/domain';
+import type {
+  Bookmark,
+  Highlight,
+  HighlightColor,
+  Note,
+  ReaderTheme,
+  UserSettings,
+} from '../types/domain';
 import { FlipBookReader, type FlipBookHandle } from '../components/reader/FlipBookReader';
 import { MagnifierLens } from '../components/reader/MagnifierLens';
 import { ReaderSidebar, type ReaderSidebarTab } from '../components/reader/ReaderSidebar';
 import { ReaderToolbar } from '../components/reader/ReaderToolbar';
+import { SelectionPopover } from '../components/reader/SelectionPopover';
 import { ZoomedSpreadReader } from '../components/reader/ZoomedSpreadReader';
 
 interface ReaderPageProps {
@@ -45,6 +64,9 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
   const [magnifierEnabled, setMagnifierEnabled] = useState(false);
   const [outline, setOutline] = useState<OutlineNode[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
+  const [highlights, setHighlights] = useState<Highlight[]>([]);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [capturedSelection, setCapturedSelection] = useState<CapturedSelection | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<ReaderSidebarTab>('toc');
 
@@ -53,6 +75,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
   const [reloadToken, setReloadToken] = useState(0);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [pendingRetry, setPendingRetry] = useState<(() => Promise<void>) | null>(null);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [toolbarHidden, setToolbarHidden] = useState(false);
@@ -80,8 +103,9 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
       fetchBookProgress(user.id, book.id).catch(() => null),
       fetchUserSettings(user.id).catch(() => createDefaultUserSettings(user.id)),
       fetchBookmarks(user.id, book.id).catch(() => [] as Bookmark[]),
+      fetchBookAnnotations(user.id, book.id).catch(() => ({ highlights: [], notes: [] })),
     ])
-      .then(async ([loadedPdf, remoteProgress, remoteSettings, remoteBookmarks]) => {
+      .then(async ([loadedPdf, remoteProgress, remoteSettings, remoteBookmarks, annotations]) => {
         openedDoc = await openPdfDocument(loadedPdf.bytes);
         const [ratio, toc] = await Promise.all([
           getPageAspectRatio(openedDoc, 1),
@@ -108,6 +132,8 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
         setAspectRatio(ratio);
         setOutline(toc);
         setBookmarks(remoteBookmarks);
+        setHighlights(annotations.highlights);
+        setNotes(annotations.notes);
         setCurrentPage(resumePage);
         setSettings(remoteSettings);
         setLoadError(null);
@@ -131,25 +157,43 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
     };
   }, [book, reloadToken, user.id]);
 
+  const highlightsByPage = useMemo(() => {
+    const map = new Map<number, Highlight[]>();
+    for (const hl of highlights) {
+      const list = map.get(hl.pageNumber) ?? [];
+      list.push(hl);
+      map.set(hl.pageNumber, list);
+    }
+    return map;
+  }, [highlights]);
+
   const handleRetryLoad = () => {
     setLoadError(null);
     setLoading(true);
     setReloadToken((n) => n + 1);
   };
 
+  const runReliableSave = useCallback(async (action: () => Promise<void>, fallbackMessage: string) => {
+    setSaveStatus('saving');
+    setSaveError(null);
+    try {
+      await action();
+      setPendingRetry(null);
+      setSaveStatus('saved');
+    } catch (err: unknown) {
+      setSaveStatus('error');
+      setSaveError(err instanceof Error ? err.message : fallbackMessage);
+      setPendingRetry(() => action);
+    }
+  }, []);
+
   const persistProgress = useCallback(
     async (page: number) => {
-      setSaveStatus('saving');
-      setSaveError(null);
-      try {
+      await runReliableSave(async () => {
         await saveBookProgress({ userId: user.id, bookId: book.id, currentPage: page });
-        setSaveStatus('saved');
-      } catch (err: unknown) {
-        setSaveStatus('error');
-        setSaveError(err instanceof Error ? err.message : 'Failed to save progress.');
-      }
+      }, 'Failed to save progress.');
     },
-    [book.id, user.id],
+    [book.id, runReliableSave, user.id],
   );
 
   useEffect(() => {
@@ -160,22 +204,19 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
     return () => window.clearTimeout(timer);
   }, [currentPage, loading, pdfDoc, persistProgress]);
 
-  const updateSettings = useCallback(async (updater: (prev: UserSettings) => UserSettings) => {
-    const nextValue = updater(settingsRef.current);
-    settingsRef.current = nextValue;
-    setSettings(nextValue);
-    setSaveStatus('saving');
-    setSaveError(null);
-    try {
-      const saved = await saveUserSettings(nextValue);
-      settingsRef.current = saved;
-      setSettings(saved);
-      setSaveStatus('saved');
-    } catch (err: unknown) {
-      setSaveStatus('error');
-      setSaveError(err instanceof Error ? err.message : 'Failed to save settings.');
-    }
-  }, []);
+  const updateSettings = useCallback(
+    async (updater: (prev: UserSettings) => UserSettings) => {
+      const nextValue = updater(settingsRef.current);
+      settingsRef.current = nextValue;
+      setSettings(nextValue);
+      await runReliableSave(async () => {
+        const saved = await saveUserSettings(nextValue);
+        settingsRef.current = saved;
+        setSettings(saved);
+      }, 'Failed to save settings.');
+    },
+    [runReliableSave],
+  );
 
   const currentBookmark = useMemo(
     () => bookmarks.find((bm) => bm.pageNumber === currentPage) ?? null,
@@ -183,9 +224,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
   );
 
   const handleToggleBookmark = async () => {
-    setSaveStatus('saving');
-    setSaveError(null);
-    try {
+    await runReliableSave(async () => {
       if (currentBookmark) {
         await deleteBookmark(user.id, currentBookmark.id);
         setBookmarks((prev) => prev.filter((item) => item.id !== currentBookmark.id));
@@ -201,21 +240,121 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
           ),
         );
       }
-      setSaveStatus('saved');
-    } catch (err: unknown) {
-      setSaveStatus('error');
-      setSaveError(err instanceof Error ? err.message : 'Failed to update bookmark.');
-    }
+    }, 'Failed to update bookmark.');
   };
 
   const handleDeleteBookmark = async (bookmarkId: string) => {
-    try {
+    await runReliableSave(async () => {
       await deleteBookmark(user.id, bookmarkId);
       setBookmarks((prev) => prev.filter((item) => item.id !== bookmarkId));
-    } catch (err: unknown) {
-      setSaveStatus('error');
-      setSaveError(err instanceof Error ? err.message : 'Failed to delete bookmark.');
-    }
+    }, 'Failed to delete bookmark.');
+  };
+
+  // Capture text selection cleanly on mouseup / keyup inside the reading stage.
+  useEffect(() => {
+    const stageEl = stageContainerRef.current;
+    if (!stageEl) return;
+
+    const handleSelectionCheck = () => {
+      window.setTimeout(() => {
+        const next = captureSelectionFromDocument();
+        setCapturedSelection(next);
+      }, 10);
+    };
+
+    stageEl.addEventListener('mouseup', handleSelectionCheck);
+    stageEl.addEventListener('keyup', handleSelectionCheck);
+    return () => {
+      stageEl.removeEventListener('mouseup', handleSelectionCheck);
+      stageEl.removeEventListener('keyup', handleSelectionCheck);
+    };
+  }, [loading]);
+
+  const handleSaveHighlight = async (color: HighlightColor, noteText?: string) => {
+    if (!capturedSelection) return;
+    const selectionSnapshot = capturedSelection;
+
+    await runReliableSave(async () => {
+      const createdHl = await createHighlight({
+        userId: user.id,
+        bookId: book.id,
+        pageNumber: selectionSnapshot.pageNumber,
+        selectedText: selectionSnapshot.selectedText,
+        color,
+        rects: selectionSnapshot.rects,
+      });
+      setHighlights((prev) =>
+        [...prev, createdHl].sort((a, b) => a.pageNumber - b.pageNumber),
+      );
+
+      if (noteText?.trim()) {
+        const createdNote = await createNote({
+          userId: user.id,
+          bookId: book.id,
+          highlightId: createdHl.id,
+          pageNumber: selectionSnapshot.pageNumber,
+          content: noteText.trim(),
+        });
+        setNotes((prev) =>
+          [...prev, createdNote].sort((a, b) => a.pageNumber - b.pageNumber),
+        );
+      }
+
+      window.getSelection()?.removeAllRanges();
+      setCapturedSelection(null);
+    }, 'Failed to save highlight.');
+  };
+
+  const handleUpdateHighlightColor = async (highlightId: string, color: HighlightColor) => {
+    await runReliableSave(async () => {
+      const updated = await updateHighlightColor({ userId: user.id, highlightId, color });
+      setHighlights((prev) => prev.map((item) => (item.id === highlightId ? updated : item)));
+    }, 'Failed to update highlight.');
+  };
+
+  const handleDeleteHighlight = async (highlightId: string) => {
+    await runReliableSave(async () => {
+      await deleteHighlight(user.id, highlightId);
+      setHighlights((prev) => prev.filter((item) => item.id !== highlightId));
+      setNotes((prev) => prev.filter((item) => item.highlightId !== highlightId));
+    }, 'Failed to delete highlight.');
+  };
+
+  const handleCreateNote = async (highlightId: string | null, pageNumber: number, content: string) => {
+    await runReliableSave(async () => {
+      const created = await createNote({
+        userId: user.id,
+        bookId: book.id,
+        highlightId,
+        pageNumber,
+        content,
+      });
+      setNotes((prev) => [...prev, created].sort((a, b) => a.pageNumber - b.pageNumber));
+    }, 'Failed to save note.');
+  };
+
+  const handleUpdateNote = async (noteId: string, content: string) => {
+    await runReliableSave(async () => {
+      const updated = await updateNote({ userId: user.id, noteId, content });
+      setNotes((prev) => prev.map((item) => (item.id === noteId ? updated : item)));
+    }, 'Failed to update note.');
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    await runReliableSave(async () => {
+      await deleteNote(user.id, noteId);
+      setNotes((prev) => prev.filter((item) => item.id !== noteId));
+    }, 'Failed to delete note.');
+  };
+
+  const handleExportMarkdown = () => {
+    const md = formatAnnotationsMarkdown({ book, highlights, notes });
+    const safeName =
+      book.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'book';
+    downloadMarkdownFile(`${safeName}-notes.md`, md);
   };
 
   const handleToggleFullscreen = useCallback(async () => {
@@ -278,7 +417,6 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
     };
   }, [isFullscreen]);
 
-  // Ctrl+scroll zoom on reader stage.
   useEffect(() => {
     const stageEl = stageContainerRef.current;
     if (!stageEl) return;
@@ -293,7 +431,6 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
     return () => stageEl.removeEventListener('wheel', onWheel);
   }, [loading]);
 
-  // Keyboard shortcuts: arrows, zoom (+/-/0), magnifier (M), fullscreen (F/Esc).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -339,7 +476,9 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
         event.preventDefault();
         void handleToggleFullscreen();
       } else if (event.key === 'Escape') {
-        if (sidebarOpen) {
+        if (capturedSelection) {
+          setCapturedSelection(null);
+        } else if (sidebarOpen) {
           setSidebarOpen(false);
         } else if (isFullscreen) {
           if (document.fullscreenElement && document.exitFullscreen) {
@@ -353,7 +492,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleToggleFullscreen, isFullscreen, sidebarOpen, totalPages]);
+  }, [capturedSelection, handleToggleFullscreen, isFullscreen, sidebarOpen, totalPages]);
 
   const handlePlaySound = useCallback(() => {
     audioRef.current.play(settings.soundEnabled, settings.soundVolume);
@@ -406,7 +545,13 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
           }))
         }
         onToggleFullscreen={() => void handleToggleFullscreen()}
-        onRetrySave={() => void persistProgress(currentPageRef.current)}
+        onRetrySave={() => {
+          if (pendingRetry) {
+            void runReliableSave(pendingRetry, 'Retry failed.');
+          } else {
+            void persistProgress(currentPageRef.current);
+          }
+        }}
       />
 
       {loading ? (
@@ -447,6 +592,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
               totalPages={totalPages}
               currentPage={currentPage}
               aspectRatio={aspectRatio}
+              highlightsByPage={highlightsByPage}
               onPageChange={setCurrentPage}
               onFlipSound={handlePlaySound}
             />
@@ -457,6 +603,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
               currentPage={currentPage}
               aspectRatio={aspectRatio}
               zoom={zoom}
+              highlightsByPage={highlightsByPage}
               onPageChange={setCurrentPage}
               onFlipSound={handlePlaySound}
             />
@@ -467,6 +614,14 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
             pdfDoc={pdfDoc}
             containerRef={stageContainerRef}
           />
+
+          {capturedSelection && (
+            <SelectionPopover
+              selection={capturedSelection}
+              onSaveHighlight={handleSaveHighlight}
+              onDismiss={() => setCapturedSelection(null)}
+            />
+          )}
         </main>
       )}
 
@@ -475,6 +630,8 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
         activeTab={sidebarTab}
         outline={outline}
         bookmarks={bookmarks}
+        highlights={highlights}
+        notes={notes}
         currentPage={currentPage}
         onTabChange={setSidebarTab}
         onClose={() => setSidebarOpen(false)}
@@ -483,6 +640,12 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
           setSidebarOpen(false);
         }}
         onDeleteBookmark={(id) => void handleDeleteBookmark(id)}
+        onUpdateHighlightColor={handleUpdateHighlightColor}
+        onDeleteHighlight={handleDeleteHighlight}
+        onCreateNote={handleCreateNote}
+        onUpdateNote={handleUpdateNote}
+        onDeleteNote={handleDeleteNote}
+        onExportMarkdown={handleExportMarkdown}
       />
     </div>
   );
