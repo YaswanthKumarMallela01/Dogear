@@ -1,22 +1,29 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { BookOpen, Loader2, LogOut, Plus, RefreshCw } from 'lucide-react';
+import { BookOpen, Flame, Loader2, LogOut, Plus, RefreshCw } from 'lucide-react';
+import { computeStreaks } from '../lib/habitStats';
 import { fetchBooksWithProgress, type BookWithProgress } from '../lib/libraryApi';
 import { hasCachedPdf } from '../lib/pdfCache';
+import { fetchReadingSessions } from '../lib/sessionsApi';
+import { createDefaultUserSettings, fetchUserSettings } from '../lib/settingsApi';
 import { BookCard } from '../components/library/BookCard';
 import { DeleteBookModal } from '../components/library/DeleteBookModal';
 import { EditBookModal } from '../components/library/EditBookModal';
 import { StorageMeter } from '../components/library/StorageMeter';
 import { UploadBookModal } from '../components/library/UploadBookModal';
+import type { ReadingSession, UserSettings } from '../types/domain';
 
 interface LibraryPageProps {
   user: User;
   onOpenBook: (book: BookWithProgress) => void;
+  onOpenStats: (books: BookWithProgress[]) => void;
   onSignOut: () => Promise<void>;
 }
 
-export function LibraryPage({ user, onOpenBook, onSignOut }: LibraryPageProps) {
+export function LibraryPage({ user, onOpenBook, onOpenStats, onSignOut }: LibraryPageProps) {
   const [books, setBooks] = useState<BookWithProgress[]>([]);
+  const [sessions, setSessions] = useState<ReadingSession[]>([]);
+  const [settings, setSettings] = useState<UserSettings>(() => createDefaultUserSettings(user.id));
   const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -58,10 +65,17 @@ export function LibraryPage({ user, onOpenBook, onSignOut }: LibraryPageProps) {
   useEffect(() => {
     let active = true;
 
-    fetchBooksWithProgress(user.id)
-      .then(async (items) => {
+    Promise.all([
+      fetchBooksWithProgress(user.id),
+      fetchReadingSessions(user.id).catch(() => [] as ReadingSession[]),
+      fetchUserSettings(user.id).catch(() => createDefaultUserSettings(user.id)),
+    ])
+      .then(async ([items, loadedSessions, loadedSettings]) => {
         if (!active) return;
         setBooks(items);
+        setSessions(loadedSessions);
+        setSettings(loadedSettings);
+        document.documentElement.dataset.theme = loadedSettings.theme;
         await refreshCachedFlags(items);
         if (active) setLoading(false);
       })
@@ -75,6 +89,16 @@ export function LibraryPage({ user, onOpenBook, onSignOut }: LibraryPageProps) {
       active = false;
     };
   }, [refreshCachedFlags, user.id]);
+
+  const streaks = useMemo(
+    () =>
+      computeStreaks({
+        sessions,
+        goalUnit: settings.dailyGoalUnit,
+        goalTarget: settings.dailyGoalTarget,
+      }),
+    [sessions, settings.dailyGoalTarget, settings.dailyGoalUnit],
+  );
 
   function handleOpenBook(book: BookWithProgress) {
     onOpenBook(book);
@@ -102,6 +126,20 @@ export function LibraryPage({ user, onOpenBook, onSignOut }: LibraryPageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onOpenStats(books)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--accent-soft)]"
+            >
+              <Flame className="h-4 w-4 text-amber-600" aria-hidden="true" />
+              <span>
+                {streaks.currentStreak}d streak ·{' '}
+                {settings.dailyGoalUnit === 'minutes'
+                  ? `${streaks.todayMinutes}/${settings.dailyGoalTarget}m`
+                  : `${streaks.todayPages}/${settings.dailyGoalTarget}p`}
+              </span>
+            </button>
+
             <StorageMeter usedBytes={usedBytes} />
 
             <button

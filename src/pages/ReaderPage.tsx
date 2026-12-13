@@ -54,6 +54,10 @@ import { ReaderToolbar } from '../components/reader/ReaderToolbar';
 import { SelectionPopover } from '../components/reader/SelectionPopover';
 import { ZoomedSpreadReader } from '../components/reader/ZoomedSpreadReader';
 import { useReadAloud } from '../hooks/useReadAloud';
+import { useReadingTracker } from '../hooks/useReadingTracker';
+import { estimateReadingTimeLeft, formatDurationShort } from '../lib/habitStats';
+import { fetchReadingSessions } from '../lib/sessionsApi';
+import type { ReadingSession } from '../types/domain';
 
 interface ReaderPageProps {
   user: User;
@@ -81,6 +85,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
+  const [sessions, setSessions] = useState<ReadingSession[]>([]);
   const [pageTexts, setPageTexts] = useState<Map<number, PageText>>(() => new Map());
   const [bookTextIndex, setBookTextIndex] = useState<Map<number, IndexedBookPage>>(
     () => new Map(),
@@ -134,6 +139,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
       fetchBookmarks(user.id, book.id).catch(() => [] as Bookmark[]),
       fetchBookAnnotations(user.id, book.id).catch(() => ({ highlights: [], notes: [] })),
       fetchBookPageTexts(user.id, book.id).catch(() => new Map<number, PageText>()),
+      fetchReadingSessions(user.id).catch(() => [] as ReadingSession[]),
     ])
       .then(
         async ([
@@ -143,6 +149,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
           remoteBookmarks,
           annotations,
           remotePageTexts,
+          remoteSessions,
         ]) => {
           openedDoc = await openPdfDocument(loadedPdf.bytes);
           const [ratio, toc] = await Promise.all([
@@ -173,6 +180,7 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
           setHighlights(annotations.highlights);
           setNotes(annotations.notes);
           setPageTexts(remotePageTexts);
+          setSessions(remoteSessions);
           setCurrentPage(resumePage);
           setSettings(remoteSettings);
           setLoadError(null);
@@ -685,6 +693,39 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
     onTurnToPage: setCurrentPage,
   });
 
+  useReadingTracker({
+    userId: user.id,
+    bookId: book.id,
+    currentPage,
+    enabled: !loading && Boolean(pdfDoc),
+    isSpeaking: readAloud.status === 'playing',
+    onSessionSynced: (deltaSeconds, deltaPages, localDate) => {
+      setSessions((prev) => [
+        ...prev,
+        {
+          id: `local-${Date.now()}`,
+          userId: user.id,
+          bookId: book.id,
+          localDate,
+          activeSeconds: deltaSeconds,
+          pagesRead: deltaPages,
+          updatedAt: new Date().toISOString(),
+        },
+      ]);
+    },
+  });
+
+  const readingEstimate = useMemo(
+    () =>
+      estimateReadingTimeLeft({
+        sessions,
+        currentPage,
+        totalPages,
+        outline,
+      }),
+    [currentPage, outline, sessions, totalPages],
+  );
+
   const handleBack = () => {
     readAloud.stop();
     void persistProgress(currentPageRef.current);
@@ -824,6 +865,16 @@ export function ReaderPage({ user, book, onBack }: ReaderPageProps) {
               }}
               onDismiss={() => setCapturedSelection(null)}
             />
+          )}
+
+          {!isFullscreen && (
+            <div className="pointer-events-none pb-2 text-center text-[11px] text-[var(--text-secondary)]">
+              {readingEstimate.chapterSecondsLeft !== null && readingEstimate.chapterTitle
+                ? `${readingEstimate.chapterTitle}: ~${formatDurationShort(readingEstimate.chapterSecondsLeft)} left · `
+                : ''}
+              Book: ~{formatDurationShort(readingEstimate.bookSecondsLeft)} left
+              {readingEstimate.isCalibrated ? '' : ' (default pace)'}
+            </div>
           )}
         </main>
       )}
