@@ -369,25 +369,45 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
     setReloadToken((n) => n + 1);
   };
 
-  const runReliableSave = useCallback(async (action: () => Promise<void>, fallbackMessage: string) => {
-    setSaveStatus('saving');
-    setSaveError(null);
-    try {
-      await action();
-      setPendingRetry(null);
-      setSaveStatus('saved');
-    } catch (err: unknown) {
-      setSaveStatus('error');
-      setSaveError(err instanceof Error ? err.message : fallbackMessage);
-      setPendingRetry(() => action);
-    }
-  }, []);
+  const runReliableSave = useCallback(
+    async (
+      action: () => Promise<void>,
+      fallbackMessage: string,
+      options?: { isBackground?: boolean },
+    ) => {
+      if (options?.isBackground) {
+        setSaveStatus((prev) => (prev === 'error' ? 'error' : 'saving'));
+      } else {
+        setSaveStatus('saving');
+        setSaveError(null);
+      }
+      try {
+        await action();
+        if (!options?.isBackground) {
+          setPendingRetry(null);
+          setSaveError(null);
+          setSaveStatus('saved');
+        } else {
+          setSaveStatus((prev) => (prev === 'error' ? 'error' : 'saved'));
+        }
+      } catch (err: unknown) {
+        setSaveStatus('error');
+        setSaveError(err instanceof Error ? err.message : fallbackMessage);
+        setPendingRetry(() => action);
+      }
+    },
+    [],
+  );
 
   const persistProgress = useCallback(
     async (page: number) => {
-      await runReliableSave(async () => {
-        await saveBookProgress({ userId: user.id, bookId: book.id, currentPage: page });
-      }, 'Failed to save progress.');
+      await runReliableSave(
+        async () => {
+          await saveBookProgress({ userId: user.id, bookId: book.id, currentPage: page });
+        },
+        'Failed to save progress.',
+        { isBackground: true },
+      );
     },
     [book.id, runReliableSave, user.id],
   );
@@ -537,7 +557,11 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
     const stageEl = stageContainerRef.current;
     if (!stageEl) return;
 
-    const handleSelectionCheck = () => {
+    const handleSelectionCheck = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-selection-popover="true"]')) {
+        return;
+      }
       window.setTimeout(() => {
         const next = captureSelectionFromDocument();
         setCapturedSelection(next);
@@ -1103,6 +1127,40 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
           }
         }}
       />
+
+      {saveStatus === 'error' && saveError && (
+        <div
+          role="alert"
+          className="z-30 flex items-center justify-between gap-3 border-b border-[var(--danger-border)] bg-[var(--danger-bg)] px-4 py-2 text-xs text-[var(--danger-text)]"
+        >
+          <span>{saveError}</span>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (pendingRetry) {
+                  void runReliableSave(pendingRetry, 'Retry failed.');
+                } else {
+                  void persistProgress(currentPageRef.current);
+                }
+              }}
+              className="rounded-md border border-[var(--danger-border)] bg-[var(--bg-surface)] px-2.5 py-1 font-medium text-[var(--danger-text)]"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSaveStatus('idle');
+                setSaveError(null);
+              }}
+              className="underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-[var(--text-secondary)]">

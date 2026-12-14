@@ -82,6 +82,10 @@ export async function fetchBookAnnotations(
   };
 }
 
+function sanitizePgText(value: string): string {
+  return value.replace(/\0/g, '').trim();
+}
+
 export async function createHighlight(params: {
   userId: string;
   bookId: string;
@@ -90,6 +94,11 @@ export async function createHighlight(params: {
   color: HighlightColor;
   rects: NormalizedRect[];
 }): Promise<Highlight> {
+  const cleanText = sanitizePgText(params.selectedText);
+  if (!cleanText) {
+    throw new Error('Selected text is empty.');
+  }
+
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('highlights')
@@ -97,7 +106,7 @@ export async function createHighlight(params: {
       user_id: params.userId,
       book_id: params.bookId,
       page_number: params.pageNumber,
-      selected_text: params.selectedText.trim(),
+      selected_text: cleanText,
       color: params.color,
       rects: params.rects,
     })
@@ -152,6 +161,11 @@ export async function createNote(params: {
   pageNumber: number;
   content: string;
 }): Promise<Note> {
+  const cleanContent = sanitizePgText(params.content);
+  if (!cleanContent) {
+    throw new Error('Note content cannot be empty.');
+  }
+
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('notes')
@@ -160,7 +174,7 @@ export async function createNote(params: {
       book_id: params.bookId,
       highlight_id: params.highlightId,
       page_number: params.pageNumber,
-      content: params.content.trim(),
+      content: cleanContent,
     })
     .select('*')
     .single();
@@ -177,10 +191,15 @@ export async function updateNote(params: {
   noteId: string;
   content: string;
 }): Promise<Note> {
+  const cleanContent = sanitizePgText(params.content);
+  if (!cleanContent) {
+    throw new Error('Note content cannot be empty.');
+  }
+
   const supabase = getSupabaseClient();
   const { data, error } = await supabase
     .from('notes')
-    .update({ content: params.content.trim() })
+    .update({ content: cleanContent })
     .eq('id', params.noteId)
     .eq('user_id', params.userId)
     .select('*')

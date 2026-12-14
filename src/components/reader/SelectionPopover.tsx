@@ -68,6 +68,13 @@ export function SelectionPopover({
   return (
     <div
       data-opf-no-flip="true"
+      data-selection-popover="true"
+      onMouseDown={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.tagName !== 'TEXTAREA') {
+          e.preventDefault();
+        }
+      }}
       className="fixed z-50 w-max max-w-[300px] -translate-x-1/2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 shadow-xl"
       style={{ left: `${clampedLeft}px`, top: `${clampedTop}px` }}
       role="dialog"

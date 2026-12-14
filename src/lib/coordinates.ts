@@ -107,7 +107,11 @@ export function captureSelectionFromDocument(): CapturedSelection | null {
     return null;
   }
 
-  const selectedText = selection.toString().replace(/\s+/g, ' ').trim();
+  const selectedText = selection
+    .toString()
+    .replace(/\0/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!selectedText) return null;
 
   const range = selection.getRangeAt(0);
