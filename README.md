@@ -2,6 +2,8 @@
 
 Dogear turns your PDF books into a realistic page-turning book and helps you build a daily reading habit.
 
+**Live App:** https://dogear-32p.pages.dev/
+
 ## Features
 
 - **Private Library & Cloud Sync:** Email/password auth via Supabase, private `{user_id}/{book_id}.pdf` storage bucket, Row Level Security on all 8 Postgres tables, 50 MB/file & 1 GB account quota checks, Page 1 cover thumbnails, TUS upload progress bar, editable title/author, and full delete confirmation (removing storage file, DB records, and local cache).
