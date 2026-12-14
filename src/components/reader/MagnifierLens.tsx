@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { computeMagnifierSourceRect } from '../../lib/magnifierMath';
 
 interface MagnifierLensProps {
   enabled: boolean;
@@ -14,13 +15,14 @@ interface LensPointerState {
   clientX: number;
   clientY: number;
   pageNumber: number;
+  pageWidth: number;
   normX: number;
   normY: number;
 }
 
 /**
  * Floating cursor-following magnifying lens that renders the hovered PDF page at high
- * resolution on an offscreen canvas cache and draws a crisp zoomed crop inside the lens.
+ * resolution on an offscreen canvas cache and draws a crisp zoomed crop centered at the cursor.
  */
 export function MagnifierLens({
   enabled,
@@ -33,6 +35,7 @@ export function MagnifierLens({
   const pageCacheRef = useRef<Map<number, HTMLCanvasElement>>(new Map());
   const inFlightRef = useRef<Set<number>>(new Set());
   const [pointer, setPointer] = useState<LensPointerState | null>(null);
+  const [cacheVersion, setCacheVersion] = useState(0);
 
   // Clear offscreen high-res page cache when magnifier disables or document changes.
   useEffect(() => {
@@ -83,7 +86,15 @@ export function MagnifierLens({
       const normX = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
       const normY = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height));
 
-      if (!pageCacheRef.current.has(pageNumber) && !inFlightRef.current.has(pageNumber)) {
+      const desiredSourceWidth = Math.min(
+        3400,
+        Math.max(1900, Math.round(rect.width * magnification)),
+      );
+      const cachedCanvas = pageCacheRef.current.get(pageNumber);
+      const needsRender =
+        !cachedCanvas || cachedCanvas.width < desiredSourceWidth * 0.85;
+
+      if (needsRender && !inFlightRef.current.has(pageNumber)) {
         inFlightRef.current.add(pageNumber);
         pdfDoc
           .getPage(pageNumber)
@@ -91,7 +102,9 @@ export function MagnifierLens({
             try {
               const base = page.getViewport({ scale: 1 });
               const scale =
-                base.width > 0 ? Math.min(3.5, Math.max(2.2, 1900 / base.width)) : 2.5;
+                base.width > 0
+                  ? Math.min(4.5, Math.max(2.2, desiredSourceWidth / base.width))
+                  : 2.5;
               const viewport = page.getViewport({ scale });
               const offscreen = document.createElement('canvas');
               offscreen.width = Math.max(1, Math.round(viewport.width));
@@ -99,6 +112,13 @@ export function MagnifierLens({
               const ctx = offscreen.getContext('2d');
               if (!ctx) return;
               await page.render({ canvas: offscreen, canvasContext: ctx, viewport }).promise;
+
+              const prevCanvas = pageCacheRef.current.get(pageNumber);
+              if (prevCanvas) {
+                prevCanvas.width = 0;
+                prevCanvas.height = 0;
+                pageCacheRef.current.delete(pageNumber);
+              }
 
               if (pageCacheRef.current.size >= 3) {
                 const oldestKey = pageCacheRef.current.keys().next().value;
@@ -112,6 +132,7 @@ export function MagnifierLens({
                 }
               }
               pageCacheRef.current.set(pageNumber, offscreen);
+              setCacheVersion((v) => v + 1);
             } finally {
               page.cleanup();
               inFlightRef.current.delete(pageNumber);
@@ -127,6 +148,7 @@ export function MagnifierLens({
         clientX: event.clientX,
         clientY: event.clientY,
         pageNumber,
+        pageWidth: rect.width,
         normX,
         normY,
       });
@@ -142,7 +164,7 @@ export function MagnifierLens({
       container.removeEventListener('mousemove', handleMouseMove);
       container.removeEventListener('mouseleave', handleMouseLeave);
     };
-  }, [containerRef, enabled, pdfDoc]);
+  }, [containerRef, enabled, magnification, pdfDoc]);
 
   useEffect(() => {
     if (!enabled || !pointer?.visible || !lensCanvasRef.current) return;
@@ -170,15 +192,31 @@ export function MagnifierLens({
       return;
     }
 
-    const srcW = source.width / (magnification * 1.35);
-    const srcH = srcW;
-    const centerX = pointer.normX * source.width;
-    const centerY = pointer.normY * source.height;
-    const srcX = Math.max(0, Math.min(source.width - srcW, centerX - srcW / 2));
-    const srcY = Math.max(0, Math.min(source.height - srcH, centerY - srcH / 2));
+    const crop = computeMagnifierSourceRect({
+      sourceWidth: source.width,
+      sourceHeight: source.height,
+      renderedPageWidth: pointer.pageWidth,
+      normX: pointer.normX,
+      normY: pointer.normY,
+      lensCssSize: lensSize,
+      lensPixelSize: pixelSize,
+      magnification,
+    });
 
-    ctx.drawImage(source, srcX, srcY, srcW, srcH, 0, 0, pixelSize, pixelSize);
-  }, [enabled, lensSize, magnification, pointer]);
+    if (crop.srcW > 0 && crop.srcH > 0) {
+      ctx.drawImage(
+        source,
+        crop.srcX,
+        crop.srcY,
+        crop.srcW,
+        crop.srcH,
+        crop.destX,
+        crop.destY,
+        crop.destW,
+        crop.destH,
+      );
+    }
+  }, [cacheVersion, enabled, lensSize, magnification, pointer]);
 
   if (!enabled || !pointer?.visible) {
     return null;
