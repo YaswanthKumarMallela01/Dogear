@@ -201,7 +201,7 @@ export async function handleAuthRequest(
   const https = isHttpsRequest(request);
 
   try {
-    // 1. Public config (Turnstile site key & app name)
+    // 1. Public config (app name & public Amygdala base URL; never returns AMYGDALA_API_KEY)
     if (subPath === '/config' && method === 'GET') {
       const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/config`, { method: 'GET' });
       if (!upstream.ok || !upstream.data) {
@@ -210,7 +210,48 @@ export async function handleAuthRequest(
           upstream.status || 503,
         );
       }
-      return jsonResponse(upstream.data, 200);
+      return jsonResponse({ ...upstream.data, amygdalaBaseUrl: baseUrl }, 200);
+    }
+
+    // 1b. Hosted Amygdala Turnstile redirect proxy (keeps AMYGDALA_API_KEY out of JS bundles)
+    if (subPath === '/verify-bot' && method === 'GET') {
+      const apiKey = getApiKey(env);
+      const target = new URL(`${baseUrl}/verify-bot`);
+      target.searchParams.set('api_key', apiKey);
+
+      const requestedRedirect = url.searchParams.get('redirect_uri');
+      if (requestedRedirect) {
+        let parsedRedirect: URL;
+        try {
+          parsedRedirect = new URL(requestedRedirect, url.origin);
+        } catch {
+          return jsonResponse({ error: 'Invalid redirect_uri parameter.' }, 400);
+        }
+        if (parsedRedirect.origin !== url.origin) {
+          return jsonResponse({ error: 'redirect_uri must match current application origin.' }, 403);
+        }
+        target.searchParams.set('redirect_uri', parsedRedirect.toString());
+      } else {
+        const requestedOrigin = url.searchParams.get('origin') ?? url.origin;
+        let parsedOrigin: URL;
+        try {
+          parsedOrigin = new URL(requestedOrigin);
+        } catch {
+          return jsonResponse({ error: 'Invalid origin parameter.' }, 400);
+        }
+        if (parsedOrigin.origin !== url.origin) {
+          return jsonResponse({ error: 'origin must match current application origin.' }, 403);
+        }
+        target.searchParams.set('origin', parsedOrigin.origin);
+      }
+
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: target.toString(),
+          'cache-control': 'no-store',
+        },
+      });
     }
 
     // 2. OAuth initiate redirect (Google / GitHub PKCE)

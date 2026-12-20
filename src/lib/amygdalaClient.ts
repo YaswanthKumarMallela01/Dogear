@@ -10,6 +10,7 @@ export interface AmygdalaUser {
 export interface AmygdalaConfig {
   turnstileSiteKey: string | null;
   appName: string;
+  amygdalaBaseUrl?: string;
 }
 
 export type LoginResponse =
@@ -259,6 +260,10 @@ export async function fetchAmygdalaConfig(): Promise<AmygdalaConfig> {
         ? data.turnstileSiteKey.trim()
         : null,
     appName: typeof data.appName === 'string' && data.appName ? data.appName : 'Amygdala',
+    amygdalaBaseUrl:
+      typeof data.amygdalaBaseUrl === 'string' && data.amygdalaBaseUrl.trim()
+        ? data.amygdalaBaseUrl.trim()
+        : undefined,
   };
 }
 

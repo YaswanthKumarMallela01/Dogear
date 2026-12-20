@@ -1,20 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import {
-  ArrowLeft,
-  BookOpen,
-  Eye,
-  EyeOff,
-  Flame,
-  Highlighter,
-  KeyRound,
-  Loader2,
-  Mail,
-  ShieldCheck,
-} from 'lucide-react';
+import { CheckCircle2, ArrowLeft, BookOpen, Eye, EyeOff, Flame, Highlighter, KeyRound, Loader2, Mail, ShieldCheck } from 'lucide-react';
 import type { MfaChallengeState } from '../../hooks/useAuth';
+import { TurnstileVerificationError } from '../../lib/amygdalaTurnstile';
 import type { ReaderTheme } from '../../types/domain';
 import { ThemeToggle } from '../layout/ThemeToggle';
-import { TurnstileWidget } from './TurnstileWidget';
 
 type AuthViewMode = 'signin' | 'signup' | 'forgot' | 'reset';
 
@@ -25,8 +14,9 @@ interface AuthScreenProps {
   error: string | null;
   notice: string | null;
   theme?: ReaderTheme;
-  turnstileSiteKey?: string | null;
-  loginFailureCount?: number;
+  loginRequiresTurnstile?: boolean;
+  initialTurnstileToken?: string | null;
+  initialTurnstileMode?: 'signin' | 'signup' | null;
   mfaChallenge?: MfaChallengeState | null;
   initialResetToken?: string | null;
   onThemeChange?: (nextTheme: ReaderTheme) => void;
@@ -37,6 +27,8 @@ interface AuthScreenProps {
     name?: string,
     turnstileToken?: string,
   ) => Promise<boolean>;
+  onVerifyHuman?: (mode: 'popup' | 'redirect', authMode?: 'signin' | 'signup') => Promise<string>;
+  onClearTurnstileToken?: () => void;
   onVerifyMfa?: (code: string) => Promise<boolean>;
   onCancelMfa?: () => void;
   onOAuth?: (provider: 'google' | 'github') => void;
@@ -49,13 +41,16 @@ export function AuthScreen({
   error,
   notice,
   theme = 'day',
-  turnstileSiteKey = null,
-  loginFailureCount = 0,
+  loginRequiresTurnstile = false,
+  initialTurnstileToken = null,
+  initialTurnstileMode = null,
   mfaChallenge = null,
   initialResetToken = null,
   onThemeChange,
   onSignIn,
   onSignUp,
+  onVerifyHuman,
+  onClearTurnstileToken,
   onVerifyMfa,
   onCancelMfa,
   onOAuth,
@@ -63,7 +58,9 @@ export function AuthScreen({
   onConfirmPasswordReset,
   onClearMessages,
 }: AuthScreenProps) {
-  const [mode, setMode] = useState<AuthViewMode>(initialResetToken ? 'reset' : 'signin');
+  const [mode, setMode] = useState<AuthViewMode>(
+    initialResetToken ? 'reset' : (initialTurnstileMode ?? 'signin'),
+  );
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -74,30 +71,42 @@ export function AuthScreen({
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
 
-  const [turnstileToken, setTurnstileToken] = useState('');
-  const [turnstileResetCounter, setTurnstileResetCounter] = useState(0);
+  const [turnstileToken, setTurnstileToken] = useState(initialTurnstileToken ?? '');
+  const [verifyingHuman, setVerifyingHuman] = useState(false);
+  const [popupBlocked, setPopupBlocked] = useState(false);
+  const [showRedirectOption, setShowRedirectOption] = useState(false);
 
   const [localError, setLocalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const showTurnstile =
-    !mfaChallenge &&
-    Boolean(turnstileSiteKey) &&
-    (mode === 'signup' || (mode === 'signin' && loginFailureCount >= 3));
+  const needsHumanCheck =
+    !mfaChallenge && (mode === 'signup' || (mode === 'signin' && loginRequiresTurnstile));
 
   const displayedError = localError ?? error;
 
   function switchMode(nextMode: AuthViewMode) {
     setMode(nextMode);
     setLocalError(null);
-    setTurnstileToken('');
-    setTurnstileResetCounter((c) => c + 1);
+    setPopupBlocked(false);
+    setShowRedirectOption(false);
     onClearMessages();
+  }
+
+  async function handleRedirectVerify() {
+    if (!onVerifyHuman) return;
+    setLocalError(null);
+    const targetMode = mode === 'signup' ? 'signup' : 'signin';
+    try {
+      await onVerifyHuman('redirect', targetMode);
+    } catch (err: unknown) {
+      setLocalError(err instanceof Error ? err.message : 'Unable to start verification.');
+    }
   }
 
   async function handleCredentialsSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLocalError(null);
+    setPopupBlocked(false);
 
     const trimmedName = name.trim();
     if (mode === 'signup' && !trimmedName) {
@@ -116,9 +125,26 @@ export function AuthScreen({
       return;
     }
 
-    if (showTurnstile && !turnstileToken) {
-      setLocalError('Please complete the security check below before continuing.');
-      return;
+    let tokenToUse = turnstileToken;
+    if (needsHumanCheck && !tokenToUse && onVerifyHuman) {
+      setVerifyingHuman(true);
+      try {
+        tokenToUse = await onVerifyHuman('popup', mode === 'signup' ? 'signup' : 'signin');
+        setTurnstileToken(tokenToUse);
+        setShowRedirectOption(false);
+      } catch (err: unknown) {
+        const isBlocked = err instanceof TurnstileVerificationError && err.popupBlocked;
+        setPopupBlocked(isBlocked);
+        setShowRedirectOption(true);
+        setLocalError(
+          err instanceof Error
+            ? err.message
+            : 'Human verification failed or was cancelled. Please try again.',
+        );
+        return;
+      } finally {
+        setVerifyingHuman(false);
+      }
     }
 
     setSubmitting(true);
@@ -128,19 +154,19 @@ export function AuthScreen({
         ok = await onSignIn(
           trimmedEmail,
           password,
-          showTurnstile && turnstileToken ? turnstileToken : undefined,
+          needsHumanCheck && tokenToUse ? tokenToUse : undefined,
         );
       } else {
         ok = await onSignUp(
           trimmedEmail,
           password,
           trimmedName,
-          turnstileToken || undefined,
+          tokenToUse || undefined,
         );
       }
-      if (!ok && showTurnstile) {
+      if (!ok && tokenToUse) {
         setTurnstileToken('');
-        setTurnstileResetCounter((c) => c + 1);
+        onClearTurnstileToken?.();
       }
     } finally {
       setSubmitting(false);
@@ -723,13 +749,36 @@ export function AuthScreen({
                     </div>
                   </div>
 
-                  {showTurnstile && (
-                    <TurnstileWidget
-                      siteKey={turnstileSiteKey}
-                      theme={theme}
-                      resetCounter={turnstileResetCounter}
-                      onTokenChange={setTurnstileToken}
-                    />
+                  {needsHumanCheck && turnstileToken && (
+                    <div className="flex items-center gap-2 rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-1.5 text-xs text-[var(--success-text)]">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Human verification complete — submit to continue.</span>
+                    </div>
+                  )}
+
+                  {needsHumanCheck && !turnstileToken && onVerifyHuman && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[11px] text-[var(--text-secondary)]">
+                      <span className="flex items-center gap-1.5">
+                        <ShieldCheck
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {popupBlocked
+                            ? 'Popup blocked. Allow popups or verify in this tab.'
+                            : 'Verify you are human via Amygdala popup when submitting.'}
+                        </span>
+                      </span>
+                      {(popupBlocked || showRedirectOption || loginRequiresTurnstile) && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRedirectVerify()}
+                          className="shrink-0 font-medium text-[var(--accent-primary)] underline"
+                        >
+                          Verify in this tab
+                        </button>
+                      )}
+                    </div>
                   )}
 
                   {displayedError && (
@@ -752,11 +801,21 @@ export function AuthScreen({
 
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || verifyingHuman}
                     className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white shadow-xs transition hover:opacity-95 disabled:opacity-60"
                   >
-                    {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                    <span>{mode === 'signin' ? 'Sign in' : 'Create account'}</span>
+                    {(submitting || verifyingHuman) && (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    )}
+                    <span>
+                      {verifyingHuman
+                        ? 'Waiting for verification...'
+                        : mode === 'signin'
+                          ? loginRequiresTurnstile && !turnstileToken
+                            ? "Verify you're human & sign in"
+                            : 'Sign in'
+                          : 'Create account'}
+                    </span>
                   </button>
                 </form>
               </>

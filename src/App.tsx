@@ -92,17 +92,20 @@ export function App() {
   if (!auth.amygdalaUser || !auth.user) {
     return (
       <AuthScreen
-        key={auth.initialResetToken ?? 'auth-screen'}
+        key={`${auth.initialResetToken ?? 'no-reset'}:${auth.initialTurnstileToken ? 'ts' : 'no-ts'}`}
         error={auth.error}
         notice={auth.notice}
         theme={theme}
-        turnstileSiteKey={auth.authConfig.turnstileSiteKey}
-        loginFailureCount={auth.loginFailureCount}
+        loginRequiresTurnstile={auth.loginRequiresTurnstile}
+        initialTurnstileToken={auth.initialTurnstileToken}
+        initialTurnstileMode={auth.initialTurnstileMode}
         mfaChallenge={auth.mfaChallenge}
         initialResetToken={auth.initialResetToken}
         onThemeChange={(next) => void handleThemeChange(next, false)}
         onSignIn={auth.signIn}
         onSignUp={auth.signUp}
+        onVerifyHuman={auth.verifyHuman}
+        onClearTurnstileToken={auth.clearPendingTurnstileToken}
         onVerifyMfa={auth.verifyLoginMfa}
         onCancelMfa={auth.cancelMfaChallenge}
         onOAuth={auth.startOAuth}

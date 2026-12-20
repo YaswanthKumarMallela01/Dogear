@@ -136,4 +136,24 @@ describe('amygdalaHandler', () => {
     const json = (await res.json()) as { code: string };
     expect(json.code).toBe('BRIDGE_NOT_CONFIGURED');
   });
+
+  it('redirects /api/auth/verify-bot for same-origin and blocks cross-origin redirects', async () => {
+    const badReq = new Request(
+      'https://dogear-32p.pages.dev/api/auth/verify-bot?origin=https://evil.example.com',
+      { method: 'GET' },
+    );
+    const badRes = await handleAuthRequest(badReq, TEST_ENV);
+    expect(badRes.status).toBe(403);
+
+    const goodPopupReq = new Request(
+      'https://dogear-32p.pages.dev/api/auth/verify-bot?origin=https://dogear-32p.pages.dev',
+      { method: 'GET' },
+    );
+    const goodPopupRes = await handleAuthRequest(goodPopupReq, TEST_ENV);
+    expect(goodPopupRes.status).toBe(302);
+    const location = goodPopupRes.headers.get('location') ?? '';
+    expect(location).toContain('https://amygdala.example.com/verify-bot');
+    expect(location).toContain('api_key=amygdala_test_secret_key');
+    expect(location).toContain('origin=https%3A%2F%2Fdogear-32p.pages.dev');
+  });
 });

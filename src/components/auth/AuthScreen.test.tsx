@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { TurnstileVerificationError } from '../../lib/amygdalaTurnstile';
 import { AuthScreen } from './AuthScreen';
 
 describe('AuthScreen', () => {
@@ -35,17 +36,23 @@ describe('AuthScreen', () => {
     expect(onSignIn).toHaveBeenCalledWith('reader@example.com', 'secret123', undefined);
   });
 
-  it('requires Name on sign-up and enforces Turnstile when configured', async () => {
+  it('requires Name on sign-up, runs Amygdala popup verification, and handles popup-blocked fallback', async () => {
     const user = userEvent.setup();
     const onSignUp = vi.fn().mockResolvedValue(true);
+    const onVerifyHuman = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new TurnstileVerificationError('Popup blocked.', { popupBlocked: true }),
+      )
+      .mockResolvedValueOnce('ts_popup_token');
 
     render(
       <AuthScreen
         error={null}
         notice={null}
-        turnstileSiteKey="0x4AAAAAA_TEST_SITEKEY"
         onSignIn={vi.fn()}
         onSignUp={onSignUp}
+        onVerifyHuman={onVerifyHuman}
         onClearMessages={vi.fn()}
       />,
     );
@@ -61,8 +68,18 @@ describe('AuthScreen', () => {
     await user.type(screen.getByLabelText('Name'), 'Yashwanth');
     await user.click(screen.getByRole('button', { name: 'Create account' }));
 
-    expect(screen.getByRole('alert')).toHaveTextContent(/security check/i);
+    expect(screen.getByRole('alert')).toHaveTextContent(/popup blocked/i);
+    expect(screen.getByRole('button', { name: /Verify in this tab/i })).toBeInTheDocument();
     expect(onSignUp).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(onVerifyHuman).toHaveBeenCalledWith('popup', 'signup');
+    expect(onSignUp).toHaveBeenCalledWith(
+      'new@example.com',
+      'secret123',
+      'Yashwanth',
+      'ts_popup_token',
+    );
 
     expect(screen.getByRole('link', { name: /Open source/i })).toHaveAttribute(
       'href',
@@ -72,6 +89,31 @@ describe('AuthScreen', () => {
       'href',
       'mailto:amygdala.auth@gmail.com',
     );
+  });
+
+  it('prompts for Amygdala verification on login when 403 Turnstile is required', async () => {
+    const user = userEvent.setup();
+    const onSignIn = vi.fn().mockResolvedValue(true);
+    const onVerifyHuman = vi.fn().mockResolvedValue('ts_login_token');
+
+    render(
+      <AuthScreen
+        error="Turnstile verification required."
+        notice={null}
+        loginRequiresTurnstile
+        onSignIn={onSignIn}
+        onSignUp={vi.fn()}
+        onVerifyHuman={onVerifyHuman}
+        onClearMessages={vi.fn()}
+      />,
+    );
+
+    await user.type(screen.getByLabelText('Email'), 'reader@example.com');
+    await user.type(screen.getByLabelText('Password'), 'secret123');
+    await user.click(screen.getByRole('button', { name: /Verify you're human & sign in/i }));
+
+    expect(onVerifyHuman).toHaveBeenCalledWith('popup', 'signin');
+    expect(onSignIn).toHaveBeenCalledWith('reader@example.com', 'secret123', 'ts_login_token');
   });
 
   it('triggers Google and GitHub OAuth callbacks cleanly', async () => {

@@ -82,7 +82,7 @@ npm run build      # Build production bundle into dist/
    - `SUPABASE_SECRET_KEY` (paste your `sb_secret_...` key from Supabase API Keys and mark as Secret / Encrypted; `SUPABASE_SERVICE_ROLE_KEY` also works)
    - `AMYGDALA_BASE_URL` (`https://amygdala-api-37nt.onrender.com`)
    - `AMYGDALA_API_KEY` (mark as Secret / Encrypted)
-5. Deploy (`functions/api/auth/[[path]].ts` automatically deploys as Cloudflare Pages Functions), then add `https://dogear-32p.pages.dev` (and `http://localhost:5173` for local dev) to your **Amygdala API key Allowed Origins**, **Cloudflare Turnstile allowed domains**, and **Supabase → Authentication → URL Configuration → Site URL**.
+5. Deploy (`functions/api/auth/[[path]].ts` automatically deploys as Cloudflare Pages Functions), then add `https://dogear-32p.pages.dev` (and `http://localhost:5173` for local dev) to your **Amygdala API key Allowed Origins** and **Supabase → Authentication → URL Configuration → Site URL**. (Turnstile verification runs via Amygdala's hosted `amygdala-turnstile.js` popup/redirect helper, so no domain needs to be added to Cloudflare Turnstile Hostname Management.)
 
 ### Option 2: Vercel / Netlify
 - **Vercel:** Connect GitHub repo (`vercel.json` SPA rewrites already included), build command `npm run build`, output `dist`, add both `VITE_SUPABASE_*` env vars.
