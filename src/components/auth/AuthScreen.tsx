@@ -241,36 +241,36 @@ export function AuthScreen({
   }
 
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-3 text-[var(--text-primary)] lg:h-dvh lg:overflow-hidden">
-      <div className="grid w-full max-w-5xl grid-cols-1 items-center gap-6 lg:grid-cols-12">
+    <div className="flex min-h-dvh flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-4 text-[var(--text-primary)] lg:h-dvh lg:overflow-hidden lg:px-8 lg:py-6">
+      <div className="grid w-full max-w-6xl grid-cols-1 items-stretch gap-6 lg:max-h-[calc(100dvh-3rem)] lg:grid-cols-12 lg:gap-8">
         {/* Editorial Bookroom Showcase Panel */}
-        <aside className="relative hidden overflow-hidden rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-7 shadow-sm lg:col-span-6 lg:flex lg:flex-col lg:justify-between">
+        <aside className="relative hidden overflow-hidden rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-7 shadow-sm lg:col-span-6 lg:flex lg:flex-col lg:justify-between lg:p-9">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 right-0 h-12 w-12 border-b border-l border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-xs"
+            className="pointer-events-none absolute top-0 right-0 h-14 w-14 border-b border-l border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-xs"
             style={{ clipPath: 'polygon(0 0, 100% 100%, 0 100%)' }}
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 right-0 h-12 w-12 bg-[var(--bg-canvas)]"
+            className="pointer-events-none absolute top-0 right-0 h-14 w-14 bg-[var(--bg-canvas)]"
             style={{ clipPath: 'polygon(0 0, 100% 0, 100% 100%)' }}
           />
 
           <div>
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
-                <BookOpen className="h-4.5 w-4.5" aria-hidden="true" />
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+                <BookOpen className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
-                <span className="text-lg font-semibold tracking-tight">Dogear</span>
-                <p className="text-[11px] text-[var(--text-secondary)]">Personal PDF Bookshelf</p>
+                <span className="text-xl font-semibold tracking-tight">Dogear</span>
+                <p className="text-xs text-[var(--text-secondary)]">Personal PDF Bookshelf</p>
               </div>
             </div>
 
-            <h2 className="mt-5 font-serif text-2xl leading-snug font-medium tracking-tight text-[var(--text-primary)]">
+            <h2 className="mt-6 font-serif text-3xl leading-snug font-medium tracking-tight text-[var(--text-primary)]">
               Turn every PDF into a calm, page-turning book.
             </h2>
-            <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+            <p className="mt-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
               Read without distractions in Day, Sepia, or Night mode. Every highlight, definition,
               note, bookmark, and reading streak stays synced to your private library.
             </p>
@@ -278,54 +278,59 @@ export function AuthScreen({
 
           <div
             aria-hidden="true"
-            className="my-5 grid grid-cols-2 overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--page-paper)] shadow-xs"
+            className="my-5 grid flex-1 grid-cols-2 overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--page-paper)] shadow-xs lg:min-h-[155px] lg:max-h-[215px]"
           >
-            <div className="border-r border-[var(--border-subtle)] p-4">
-              <div className="mb-2.5 h-1.5 w-14 rounded-full bg-[var(--accent-soft)]" />
-              <div className="space-y-1.5">
-                <div className="h-1.5 w-full rounded-full bg-[var(--border-subtle)]" />
-                <div className="h-1.5 w-11/12 rounded-full bg-[var(--border-subtle)]" />
-                <div className="h-1.5 w-4/5 rounded-full bg-[var(--accent-primary)]/35" />
-                <div className="h-1.5 w-full rounded-full bg-[var(--border-subtle)]" />
+            <div className="flex flex-col justify-between border-r border-[var(--border-subtle)] p-5">
+              <div>
+                <div className="mb-3 h-2 w-16 rounded-full bg-[var(--accent-soft)]" />
+                <div className="space-y-2">
+                  <div className="h-1.5 w-full rounded-full bg-[var(--border-subtle)]" />
+                  <div className="h-1.5 w-11/12 rounded-full bg-[var(--border-subtle)]" />
+                  <div className="h-1.5 w-4/5 rounded-full bg-[var(--accent-primary)]/35" />
+                  <div className="h-1.5 w-full rounded-full bg-[var(--border-subtle)]" />
+                  <div className="h-1.5 w-5/6 rounded-full bg-[var(--border-subtle)]" />
+                </div>
               </div>
-              <p className="mt-3 text-[10px] font-medium text-[var(--text-secondary)]">Page 42</p>
+              <p className="text-[11px] font-medium text-[var(--text-secondary)]">Page 42</p>
             </div>
-            <div className="relative p-4">
-              <div className="absolute top-0 right-4 h-6 w-2 rounded-b-sm bg-[var(--accent-primary)]" />
-              <div className="space-y-1.5 pt-3">
+            <div className="relative flex flex-col justify-between p-5">
+              <div className="absolute top-0 right-5 h-7 w-2.5 rounded-b-sm bg-[var(--accent-primary)]" />
+              <div className="space-y-2 pt-4">
                 <div className="h-1.5 w-full rounded-full bg-[var(--border-subtle)]" />
                 <div className="h-1.5 w-10/12 rounded-full bg-[var(--border-subtle)]" />
+                <div className="h-1.5 w-full rounded-full bg-[var(--border-subtle)]" />
                 <div className="h-1.5 w-3/4 rounded-full bg-[var(--border-subtle)]" />
               </div>
-              <p className="mt-4 text-right text-[10px] font-medium text-[var(--text-secondary)]">
+              <p className="text-right text-[11px] font-medium text-[var(--text-secondary)]">
                 Page 43
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2 text-xs text-[var(--text-secondary)]">
-            <div className="flex items-center gap-2 rounded-xl bg-[var(--bg-elevated)] px-3 py-2">
-              <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" aria-hidden="true" />
+          <div className="grid grid-cols-1 gap-2.5 text-[13px] text-[var(--text-secondary)]">
+            <div className="flex items-center gap-2.5 rounded-xl bg-[var(--bg-elevated)] px-3.5 py-2.5">
+              <BookOpen className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" aria-hidden="true" />
               <span>Realistic spread, zoom lens, OCR search &amp; read-aloud</span>
             </div>
-            <div className="flex items-center gap-2 rounded-xl bg-[var(--bg-elevated)] px-3 py-2">
+            <div className="flex items-center gap-2.5 rounded-xl bg-[var(--bg-elevated)] px-3.5 py-2.5">
               <Highlighter
-                className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]"
+                className="h-4 w-4 shrink-0 text-[var(--accent-primary)]"
                 aria-hidden="true"
               />
               <span>Highlights, word definitions, notes &amp; Markdown export</span>
             </div>
-            <div className="flex items-center gap-2 rounded-xl bg-[var(--bg-elevated)] px-3 py-2">
-              <Flame className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" aria-hidden="true" />
+            <div className="flex items-center gap-2.5 rounded-xl bg-[var(--bg-elevated)] px-3.5 py-2.5">
+              <Flame className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" aria-hidden="true" />
               <span>Daily reading goals, 30-day chart &amp; offline device cache</span>
             </div>
           </div>
         </aside>
 
-        {/* Right Authentication Card (compact vertical rhythm so signup + Turnstile fits in frame) */}
-        <div className="mx-auto flex w-full max-w-md flex-col justify-center lg:col-span-6">
-          <div className="rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-sm sm:p-6">
-            <div className="flex items-center justify-between gap-2">
+        {/* Right Authentication Card — matches showcase height/width across desktop screen */}
+        <div className="mx-auto flex w-full max-w-md flex-col justify-stretch lg:col-span-6 lg:max-w-none">
+          <div className="flex h-full flex-col justify-between rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-sm sm:p-7 lg:p-8">
+            <div>
+              <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] lg:hidden">
                   <BookOpen className="h-4 w-4" aria-hidden="true" />
@@ -769,7 +774,10 @@ export function AuthScreen({
                             : 'Verify you are human via Amygdala popup when submitting.'}
                         </span>
                       </span>
-                      {(popupBlocked || showRedirectOption || loginRequiresTurnstile) && (
+                      {(popupBlocked ||
+                        showRedirectOption ||
+                        loginRequiresTurnstile ||
+                        Boolean(displayedError && /turnstile/i.test(displayedError))) && (
                         <button
                           type="button"
                           onClick={() => void handleRedirectVerify()}
@@ -802,7 +810,7 @@ export function AuthScreen({
                   <button
                     type="submit"
                     disabled={submitting || verifyingHuman}
-                    className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white shadow-xs transition hover:opacity-95 disabled:opacity-60"
+                    className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white shadow-xs transition hover:opacity-95 disabled:opacity-60"
                   >
                     {(submitting || verifyingHuman) && (
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -820,28 +828,26 @@ export function AuthScreen({
                 </form>
               </>
             )}
+            </div>
 
-            <footer className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-secondary)]">
+            <footer className="mt-4 flex flex-wrap items-center justify-center gap-3 border-t border-[var(--border-subtle)] pt-3.5 text-xs">
               <a
                 href={REPO_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 transition hover:text-[var(--accent-primary)]"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
               >
                 <svg className="h-3.5 w-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.93c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.07.78 2.15v3.19c0 .31.21.66.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
                 </svg>
                 <span>Open source</span>
               </a>
-              <span aria-hidden="true" className="text-[var(--border-subtle)]">
-                •
-              </span>
               <a
                 href={`mailto:${CONTACT_EMAIL}`}
-                className="inline-flex items-center gap-1 transition hover:text-[var(--accent-primary)]"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 font-medium text-[var(--text-secondary)] transition hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)]"
               >
                 <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{CONTACT_EMAIL}</span>
+                <span>Contact us</span>
               </a>
             </footer>
           </div>

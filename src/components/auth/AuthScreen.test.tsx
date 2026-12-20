@@ -85,10 +85,11 @@ describe('AuthScreen', () => {
       'href',
       'https://github.com/YaswanthKumarMallela01/Dogear',
     );
-    expect(screen.getByRole('link', { name: /amygdala\.auth@gmail\.com/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Contact us/i })).toHaveAttribute(
       'href',
       'mailto:amygdala.auth@gmail.com',
     );
+    expect(screen.queryByText('amygdala.auth@gmail.com')).not.toBeInTheDocument();
   });
 
   it('prompts for Amygdala verification on login when 403 Turnstile is required', async () => {

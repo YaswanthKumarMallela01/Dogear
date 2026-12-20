@@ -289,11 +289,15 @@ export async function handleAuthRequest(
     // 3. Signup
     if (subPath === '/signup' && method === 'POST') {
       const body = await parseBodyJson(request);
+      const clientIp =
+        request.headers.get('cf-connecting-ip') ||
+        request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
       const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/signup`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           'x-api-key': apiKey,
+          ...(clientIp ? { 'x-forwarded-for': clientIp, 'x-real-ip': clientIp } : {}),
         },
         body: JSON.stringify(body),
       });
@@ -323,11 +327,15 @@ export async function handleAuthRequest(
     // 4. Login (direct tokens or MFA challenge)
     if (subPath === '/login' && method === 'POST') {
       const body = await parseBodyJson(request);
+      const clientIp =
+        request.headers.get('cf-connecting-ip') ||
+        request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
       const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/login`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
           'x-api-key': apiKey,
+          ...(clientIp ? { 'x-forwarded-for': clientIp, 'x-real-ip': clientIp } : {}),
         },
         body: JSON.stringify(body),
       });
