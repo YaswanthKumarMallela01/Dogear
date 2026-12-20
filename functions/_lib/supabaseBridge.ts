@@ -52,6 +52,7 @@ function isBridgeConfigured(config: BridgeConfig): boolean {
     !config.supabaseAnonKey.includes('your-supabase-anon-key');
   const validService =
     config.supabaseServiceRoleKey.trim().length > 0 &&
+    !config.supabaseServiceRoleKey.includes('your-supabase-secret-key') &&
     !config.supabaseServiceRoleKey.includes('your-supabase-service-role-key');
   return validUrl && validAnon && validService;
 }
@@ -146,7 +147,7 @@ export async function bridgeAmygdalaToSupabase(params: {
     throw new BridgeHttpError(
       503,
       'BRIDGE_NOT_CONFIGURED',
-      'Server library bridge requires SUPABASE_SERVICE_ROLE_KEY in .env locally and in Cloudflare Pages Environment Variables.',
+      'Server library bridge requires SUPABASE_SECRET_KEY (sb_secret_...) or legacy SUPABASE_SERVICE_ROLE_KEY in .env locally and in Cloudflare Pages Environment Variables.',
     );
   }
 
@@ -287,7 +288,7 @@ export async function linkLegacySupabaseAccount(params: {
     throw new BridgeHttpError(
       503,
       'BRIDGE_NOT_CONFIGURED',
-      'Server library bridge requires SUPABASE_SERVICE_ROLE_KEY in .env locally and in Cloudflare Pages Environment Variables.',
+      'Server library bridge requires SUPABASE_SECRET_KEY (sb_secret_...) or legacy SUPABASE_SERVICE_ROLE_KEY in .env locally and in Cloudflare Pages Environment Variables.',
     );
   }
 

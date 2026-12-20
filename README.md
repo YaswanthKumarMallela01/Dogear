@@ -34,17 +34,18 @@ Copy `.env.example` to `.env` in the repository root (`Dogear/.env`):
 ```bash
 cp .env.example .env
 ```
-Open `.env` and fill in your Supabase keys from **Supabase Dashboard → Project Settings → API**, plus your Amygdala Auth key:
+Open `.env` and fill in your Supabase keys from **Supabase Dashboard → Project Settings → API Keys** (`sb_secret_...` under **Secret keys**, or legacy `service_role` under **Legacy anon, service_role API keys**), plus your Amygdala Auth key:
 ```env
 VITE_SUPABASE_URL=https://your-project-ref.supabase.co
 VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
 
 # Server-only secrets (used by Vite dev middleware locally and Cloudflare Pages Functions in production)
-SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
+# Accepts either Supabase's new Secret key (sb_secret_...) or legacy service_role JWT
+SUPABASE_SECRET_KEY=your-supabase-secret-key
 AMYGDALA_BASE_URL=https://amygdala-api-37nt.onrender.com
 AMYGDALA_API_KEY=YOUR_API_KEY_HERE
 ```
-> Never prefix `SUPABASE_SERVICE_ROLE_KEY` or `AMYGDALA_API_KEY` with `VITE_`, and never commit `.env`, `service_role` keys, AI API keys, or PDF books to Git.
+> Never prefix `SUPABASE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, or `AMYGDALA_API_KEY` with `VITE_`, and never commit `.env`, secret/service keys, AI API keys, or PDF books to Git.
 
 ### 3. Apply Supabase SQL migrations
 Run the files in `supabase/migrations/` in order inside **Supabase Dashboard → SQL Editor**:
@@ -77,7 +78,7 @@ npm run build      # Build production bundle into dist/
 4. Add environment variables under **Settings → Environment variables** (Production & Preview):
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
-   - `SUPABASE_SERVICE_ROLE_KEY` (mark as Secret / Encrypted)
+   - `SUPABASE_SECRET_KEY` (paste your `sb_secret_...` key from Supabase API Keys and mark as Secret / Encrypted; `SUPABASE_SERVICE_ROLE_KEY` also works)
    - `AMYGDALA_BASE_URL` (`https://amygdala-api-37nt.onrender.com`)
    - `AMYGDALA_API_KEY` (mark as Secret / Encrypted)
 5. Deploy (`functions/api/auth/[[path]].ts` automatically deploys as Cloudflare Pages Functions), then add `https://dogear-32p.pages.dev` (and `http://localhost:5173` for local dev) to your **Amygdala API key Allowed Origins**, **Cloudflare Turnstile allowed domains**, and **Supabase → Authentication → URL Configuration → Site URL**.

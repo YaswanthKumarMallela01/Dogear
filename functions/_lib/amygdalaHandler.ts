@@ -18,6 +18,7 @@ export interface ServerAuthEnv {
   AMYGDALA_API_KEY?: string;
   VITE_SUPABASE_URL?: string;
   VITE_SUPABASE_ANON_KEY?: string;
+  SUPABASE_SECRET_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
 }
 
@@ -162,10 +163,12 @@ async function fetchMeUpstream(
 }
 
 function toBridgeConfig(env: ServerAuthEnv) {
+  const secretOrServiceKey =
+    (env.SUPABASE_SECRET_KEY ?? '').trim() || (env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
   return {
     supabaseUrl: (env.VITE_SUPABASE_URL ?? '').trim(),
     supabaseAnonKey: (env.VITE_SUPABASE_ANON_KEY ?? '').trim(),
-    supabaseServiceRoleKey: (env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim(),
+    supabaseServiceRoleKey: secretOrServiceKey,
   };
 }
 

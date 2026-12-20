@@ -106,4 +106,34 @@ describe('amygdalaHandler', () => {
     const json = (await res.json()) as { error: string };
     expect(json.error).toBe('Rate limit reached');
   });
+
+  it('returns structured 503 BRIDGE_NOT_CONFIGURED when neither SUPABASE_SECRET_KEY nor SUPABASE_SERVICE_ROLE_KEY is set', async () => {
+    const fetchImpl = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          id: 'amyg_1',
+          email: 'reader@example.com',
+          email_verified: true,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    const req = new Request('https://dogear-32p.pages.dev/api/auth/supabase-session', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer valid_jwt',
+      },
+      body: JSON.stringify({}),
+    });
+
+    const res = await handleAuthRequest(req, TEST_ENV, {
+      fetchImpl: fetchImpl as typeof fetch,
+      verifyJwt: async () => ({ sub: 'amyg_1', email: 'reader@example.com', iss: 'amygdala' }),
+    });
+    expect(res.status).toBe(503);
+    const json = (await res.json()) as { code: string };
+    expect(json.code).toBe('BRIDGE_NOT_CONFIGURED');
+  });
 });

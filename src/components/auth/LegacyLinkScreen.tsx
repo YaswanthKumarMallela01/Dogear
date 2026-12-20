@@ -147,9 +147,14 @@ export function LegacyLinkScreen({
                   <p>
                     Add{' '}
                     <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">
-                      SUPABASE_SERVICE_ROLE_KEY
+                      SUPABASE_SECRET_KEY
                     </code>{' '}
-                    to your server environment (`.env` locally and Cloudflare Pages → Settings →
+                    (<code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">sb_secret_...</code>{' '}
+                    from Supabase Project Settings → API Keys, or legacy{' '}
+                    <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">
+                      SUPABASE_SERVICE_ROLE_KEY
+                    </code>
+                    ) to your server environment (`.env` locally and Cloudflare Pages → Settings →
                     Environment variables) and run migration{' '}
                     <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">
                       202612200001_amygdala_user_links.sql

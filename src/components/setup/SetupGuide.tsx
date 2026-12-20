@@ -38,7 +38,7 @@ export function SetupGuide({ theme = 'day', onThemeChange }: SetupGuideProps) {
               to <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">.env</code> in the
               project root and set <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">VITE_SUPABASE_URL</code>,{' '}
               <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">VITE_SUPABASE_ANON_KEY</code>,{' '}
-              <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">SUPABASE_SERVICE_ROLE_KEY</code>, and{' '}
+              <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">SUPABASE_SECRET_KEY</code>, and{' '}
               <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">AMYGDALA_API_KEY</code>.
             </p>
           </div>
