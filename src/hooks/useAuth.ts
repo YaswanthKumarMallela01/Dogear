@@ -103,6 +103,7 @@ let cachedBootPromise: Promise<{
   urlParams: InitialUrlAuthState;
   config: AmygdalaConfig;
   restored: { accessToken: string; user: AmygdalaUser } | null;
+  mfaChallenge: MfaChallengeState | null;
   oauthError: string | null;
   turnstileRedirectToken: string | null;
   authDraft: PendingAuthDraft | null;
@@ -116,7 +117,6 @@ function runBootSequenceOnce() {
   cachedBootPromise = (async () => {
     const turnstileRedirectToken = consumeTurnstileRedirectToken();
     const rawDraft = consumePendingAuthDraft();
-    const authDraft = turnstileRedirectToken ? rawDraft : null;
     const urlParams = extractUrlAuthParams();
     const configPromise = fetchAmygdalaConfig().catch(() => DEFAULT_CONFIG);
 
@@ -126,9 +126,10 @@ function runBootSequenceOnce() {
         urlParams,
         config,
         restored: null,
+        mfaChallenge: null,
         oauthError: urlParams.oauthError,
-        turnstileRedirectToken,
-        authDraft,
+        turnstileRedirectToken: null,
+        authDraft: rawDraft,
       };
     }
 
@@ -145,9 +146,10 @@ function runBootSequenceOnce() {
           urlParams,
           config,
           restored: sessionRes,
+          mfaChallenge: null,
           oauthError: null,
-          turnstileRedirectToken,
-          authDraft,
+          turnstileRedirectToken: null,
+          authDraft: null,
         };
       } catch (err: unknown) {
         const config = await configPromise;
@@ -155,9 +157,75 @@ function runBootSequenceOnce() {
           urlParams,
           config,
           restored: null,
+          mfaChallenge: null,
           oauthError: err instanceof Error ? err.message : 'Unable to complete OAuth sign-in.',
-          turnstileRedirectToken,
-          authDraft,
+          turnstileRedirectToken: null,
+          authDraft: rawDraft,
+        };
+      }
+    }
+
+    // Auto-complete signup or login immediately on return from same-tab human verification.
+    if (turnstileRedirectToken && rawDraft && rawDraft.email && rawDraft.password) {
+      const config = await configPromise;
+      try {
+        if (rawDraft.mode === 'signup') {
+          const res = await signupWithAmygdala({
+            email: rawDraft.email.trim(),
+            password: rawDraft.password,
+            ...(rawDraft.name.trim() ? { name: rawDraft.name.trim() } : {}),
+            turnstileToken: turnstileRedirectToken,
+          });
+          return {
+            urlParams,
+            config,
+            restored: res,
+            mfaChallenge: null,
+            oauthError: null,
+            turnstileRedirectToken: null,
+            authDraft: null,
+          };
+        }
+
+        const res = await loginWithAmygdala({
+          email: rawDraft.email.trim(),
+          password: rawDraft.password,
+          turnstileToken: turnstileRedirectToken,
+        });
+        if (res.mfaRequired) {
+          return {
+            urlParams,
+            config,
+            restored: null,
+            mfaChallenge: { mfaToken: res.mfaToken, email: rawDraft.email.trim() },
+            oauthError: null,
+            turnstileRedirectToken: null,
+            authDraft: null,
+          };
+        }
+        return {
+          urlParams,
+          config,
+          restored: res,
+          mfaChallenge: null,
+          oauthError: null,
+          turnstileRedirectToken: null,
+          authDraft: null,
+        };
+      } catch (err: unknown) {
+        return {
+          urlParams,
+          config,
+          restored: null,
+          mfaChallenge: null,
+          oauthError:
+            err instanceof Error
+              ? err.message
+              : rawDraft.mode === 'signup'
+                ? 'Unable to create account.'
+                : 'Unable to sign in.',
+          turnstileRedirectToken: null,
+          authDraft: rawDraft,
         };
       }
     }
@@ -167,9 +235,10 @@ function runBootSequenceOnce() {
       urlParams,
       config,
       restored,
+      mfaChallenge: null,
       oauthError: null,
       turnstileRedirectToken,
-      authDraft,
+      authDraft: turnstileRedirectToken ? rawDraft : null,
     };
   })();
 
@@ -281,7 +350,12 @@ export function useAuth(): AuthState {
         }
         if (boot.turnstileRedirectToken) {
           setInitialTurnstileToken(boot.turnstileRedirectToken);
+        }
+        if (boot.authDraft) {
           setInitialAuthDraft(boot.authDraft);
+        }
+        if (boot.mfaChallenge) {
+          setMfaChallenge(boot.mfaChallenge);
         }
         if (boot.oauthError) {
           setError(boot.oauthError);

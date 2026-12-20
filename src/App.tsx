@@ -92,7 +92,7 @@ export function App() {
   if (!auth.amygdalaUser || !auth.user) {
     return (
       <AuthScreen
-        key={`${auth.initialResetToken ?? 'no-reset'}:${auth.initialTurnstileToken ? 'ts' : 'no-ts'}`}
+        key={`${auth.initialResetToken ?? 'no-reset'}:${auth.initialTurnstileToken ? 'ts' : 'no-ts'}:${auth.initialAuthDraft ? `${auth.initialAuthDraft.mode}:${auth.initialAuthDraft.email}` : 'no-draft'}`}
         error={auth.error}
         notice={auth.notice}
         theme={theme}
