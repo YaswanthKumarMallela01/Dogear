@@ -15,13 +15,13 @@ export function StorageMeter({ usedBytes }: StorageMeterProps) {
 
   return (
     <div
-      className="flex items-center gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2"
+      className="flex h-9 shrink-0 items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3"
       aria-label="Storage usage"
     >
-      <HardDrive className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" aria-hidden="true" />
-      <div className="min-w-[140px]">
-        <div className="flex items-center justify-between gap-3 text-xs">
-          <span className="font-medium text-[var(--text-primary)]">
+      <HardDrive className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" aria-hidden="true" />
+      <div className="min-w-[118px]">
+        <div className="flex items-center justify-between gap-2 text-[11px] leading-none">
+          <span className="whitespace-nowrap font-medium text-[var(--text-primary)]">
             {formatBytes(usedBytes)} / {formatBytes(MAX_TOTAL_STORAGE_BYTES)}
           </span>
           <span className="text-[var(--text-secondary)]">{percent}%</span>

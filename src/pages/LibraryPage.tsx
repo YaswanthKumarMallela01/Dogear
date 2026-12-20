@@ -153,25 +153,36 @@ export function LibraryPage({
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <BookOpen className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden="true" />
-            <div>
-              <span className="text-lg font-semibold tracking-tight">Dogear</span>
-              <p className="text-xs text-[var(--text-secondary)]">
+        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-6 py-3.5 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+              <BookOpen className="h-4.5 w-4.5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <span className="block text-base leading-tight font-semibold tracking-tight">
+                Dogear
+              </span>
+              <p
+                className="truncate text-xs leading-tight text-[var(--text-secondary)] lg:max-w-[230px]"
+                title={
+                  amygdalaUser?.name
+                    ? `${amygdalaUser.name} · ${user.email ?? ''}`
+                    : (user.email ?? undefined)
+                }
+              >
                 {amygdalaUser?.name ? `${amygdalaUser.name} · ` : ''}
                 {user.email}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap lg:shrink-0">
             <button
               type="button"
               onClick={() => onOpenStats(books)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--accent-soft)]"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--accent-soft)]"
             >
-              <Flame className="h-4 w-4 text-amber-600" aria-hidden="true" />
+              <Flame className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
               <span>
                 {streaks.currentStreak}d streak ·{' '}
                 {settings.dailyGoalUnit === 'minutes'
@@ -189,9 +200,9 @@ export function LibraryPage({
             <button
               type="button"
               onClick={() => setShowUpload(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-4 py-2 text-sm font-medium text-white transition hover:opacity-95"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--accent-primary)] px-3.5 text-xs font-medium text-white transition hover:opacity-95"
             >
-              <Plus className="h-4 w-4" aria-hidden="true" />
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Upload PDF</span>
             </button>
 
@@ -204,9 +215,9 @@ export function LibraryPage({
                 <button
                   type="button"
                   onClick={() => setShowAccountModal(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-sm font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
                 >
-                  <ShieldCheck className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
                   <span>Account</span>
                 </button>
               )}
@@ -215,9 +226,9 @@ export function LibraryPage({
               type="button"
               onClick={handleSignOut}
               disabled={signingOut}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-sm font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
             >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{signingOut ? 'Signing out...' : 'Sign out'}</span>
             </button>
           </div>
