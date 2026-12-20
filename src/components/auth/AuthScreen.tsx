@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { CheckCircle2, ArrowLeft, BookOpen, Eye, EyeOff, Flame, Highlighter, KeyRound, Loader2, Mail, ShieldCheck } from 'lucide-react';
 import type { MfaChallengeState } from '../../hooks/useAuth';
-import type { PendingAuthDraft } from '../../lib/amygdalaTurnstile';
+import { TurnstileVerificationError, type PendingAuthDraft } from '../../lib/amygdalaTurnstile';
 import type { ReaderTheme } from '../../types/domain';
 import { ThemeToggle } from '../layout/ThemeToggle';
 
@@ -27,6 +27,7 @@ interface AuthScreenProps {
     name?: string,
     turnstileToken?: string,
   ) => Promise<boolean>;
+  onVerifyPopup?: () => Promise<string>;
   onVerifyInTab?: (draft: PendingAuthDraft) => void;
   onClearTurnstileToken?: () => void;
   onVerifyMfa?: (code: string) => Promise<boolean>;
@@ -49,6 +50,7 @@ export function AuthScreen({
   onThemeChange,
   onSignIn,
   onSignUp,
+  onVerifyPopup,
   onVerifyInTab,
   onClearTurnstileToken,
   onVerifyMfa,
@@ -72,7 +74,8 @@ export function AuthScreen({
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
 
   const [turnstileToken, setTurnstileToken] = useState(initialTurnstileToken ?? '');
-
+  const [verifyingHuman, setVerifyingHuman] = useState(false);
+  const [popupBlocked, setPopupBlocked] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -84,12 +87,14 @@ export function AuthScreen({
   function switchMode(nextMode: AuthViewMode) {
     setMode(nextMode);
     setLocalError(null);
+    setPopupBlocked(false);
     onClearMessages();
   }
 
   async function handleCredentialsSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLocalError(null);
+    setPopupBlocked(false);
 
     const trimmedName = name.trim();
     if (mode === 'signup' && !trimmedName) {
@@ -108,14 +113,34 @@ export function AuthScreen({
       return;
     }
 
-    if (needsHumanCheck && !turnstileToken && onVerifyInTab) {
-      onVerifyInTab({
-        mode: mode === 'signup' ? 'signup' : 'signin',
-        name: trimmedName,
-        email: trimmedEmail,
-        password,
-      });
-      return;
+    let tokenToUse = turnstileToken;
+    if (needsHumanCheck && !tokenToUse) {
+      if (onVerifyPopup) {
+        setVerifyingHuman(true);
+        try {
+          tokenToUse = await onVerifyPopup();
+          setTurnstileToken(tokenToUse);
+        } catch (err: unknown) {
+          const isBlocked = err instanceof TurnstileVerificationError && err.popupBlocked;
+          setPopupBlocked(isBlocked);
+          setLocalError(
+            err instanceof Error
+              ? err.message
+              : 'Human verification was cancelled or failed. Please try again.',
+          );
+          return;
+        } finally {
+          setVerifyingHuman(false);
+        }
+      } else if (onVerifyInTab) {
+        onVerifyInTab({
+          mode: mode === 'signup' ? 'signup' : 'signin',
+          name: trimmedName,
+          email: trimmedEmail,
+          password,
+        });
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -125,17 +150,17 @@ export function AuthScreen({
         ok = await onSignIn(
           trimmedEmail,
           password,
-          needsHumanCheck ? tokenToUseOrUndef(turnstileToken) : undefined,
+          needsHumanCheck ? tokenToUseOrUndef(tokenToUse) : undefined,
         );
       } else {
         ok = await onSignUp(
           trimmedEmail,
           password,
           trimmedName,
-          turnstileToken || undefined,
+          tokenToUse || undefined,
         );
       }
-      if (!ok && turnstileToken) {
+      if (!ok && tokenToUse) {
         setTurnstileToken('');
         onClearTurnstileToken?.();
       }
@@ -390,8 +415,8 @@ export function AuthScreen({
               <div className="mt-4">
                 <h1 className="text-xl font-semibold tracking-tight">Reset your password</h1>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  Enter your email to request a reset link. Free-tier auth hosting can take up to
-                  30s to wake up.
+                  Enter your email to request a reset link. Sending may take a moment — keep this
+                  tab open.
                 </p>
 
                 <form onSubmit={handleForgotSubmit} className="mt-4 space-y-3" noValidate>
@@ -435,7 +460,7 @@ export function AuthScreen({
                     className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white transition hover:opacity-95 disabled:opacity-60"
                   >
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                    <span>Send reset instructions</span>
+                    <span>{submitting ? 'Sending reset email...' : 'Send reset instructions'}</span>
                   </button>
 
                   <div className="flex items-center justify-between pt-0.5 text-xs">
@@ -740,16 +765,35 @@ export function AuthScreen({
                     </div>
                   )}
 
-                  {needsHumanCheck && !turnstileToken && onVerifyInTab && (
-                    <div className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[11px] text-[var(--text-secondary)]">
-                      <ShieldCheck
-                        className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]"
-                        aria-hidden="true"
-                      />
-                      <span>
-                        Next step verifies you in this tab and restores your entered details when
-                        you return.
+                  {needsHumanCheck && !turnstileToken && (onVerifyPopup || onVerifyInTab) && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[11px] text-[var(--text-secondary)]">
+                      <span className="flex items-center gap-1.5">
+                        <ShieldCheck
+                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {popupBlocked
+                            ? 'Popup blocked — allow popups or verify in this tab.'
+                            : 'Opens a quick human verification popup so your browser can save your login.'}
+                        </span>
                       </span>
+                      {popupBlocked && onVerifyInTab && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onVerifyInTab({
+                              mode: mode === 'signup' ? 'signup' : 'signin',
+                              name: name.trim(),
+                              email: email.trim(),
+                              password,
+                            })
+                          }
+                          className="shrink-0 font-medium text-[var(--accent-primary)] underline"
+                        >
+                          Verify in this tab
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -773,17 +817,19 @@ export function AuthScreen({
 
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || verifyingHuman}
                     className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white shadow-xs transition hover:opacity-95 disabled:opacity-60"
                   >
-                    {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                    {(submitting || verifyingHuman) && (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    )}
                     <span>
-                      {mode === 'signin'
-                        ? loginRequiresTurnstile && !turnstileToken
-                          ? 'Verify & sign in'
-                          : 'Sign in'
-                        : !turnstileToken && onVerifyInTab
-                          ? 'Verify & create account'
+                      {verifyingHuman
+                        ? 'Waiting for verification...'
+                        : mode === 'signin'
+                          ? loginRequiresTurnstile && !turnstileToken
+                            ? 'Verify & sign in'
+                            : 'Sign in'
                           : 'Create account'}
                     </span>
                   </button>

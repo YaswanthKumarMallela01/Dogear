@@ -156,4 +156,23 @@ describe('amygdalaHandler', () => {
     expect(location).toContain('api_key=amygdala_test_secret_key');
     expect(location).toContain('origin=https%3A%2F%2Fdogear-32p.pages.dev');
   });
+
+  it('calls /forgot-password without an abort signal timeout so slow email delivery completes', async () => {
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      expect(init?.signal).toBeUndefined();
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    const req = new Request('https://dogear-32p.pages.dev/api/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'reader@example.com' }),
+    });
+
+    const res = await handleAuthRequest(req, TEST_ENV, { fetchImpl: fetchImpl as typeof fetch });
+    expect(res.status).toBe(200);
+  });
 });

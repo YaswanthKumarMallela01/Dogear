@@ -118,12 +118,12 @@ async function callUpstreamJson(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,
-  timeoutMs: number = 25_000,
+  timeoutMs: number = 90_000,
 ): Promise<{ status: number; ok: boolean; data: Record<string, unknown> | null }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const controller = timeoutMs > 0 ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
-    const res = await fetchImpl(url, { ...init, signal: controller.signal });
+    const res = await fetchImpl(url, controller ? { ...init, signal: controller.signal } : init);
     const data = await parseJsonSafe<Record<string, unknown>>(res);
     return { status: res.status, ok: res.ok, data };
   } catch (err: unknown) {
@@ -131,7 +131,7 @@ async function callUpstreamJson(
       throw new BridgeHttpError(
         503,
         'UPSTREAM_TIMEOUT',
-        'Authentication server timed out (it may be waking up on Render or email delivery stalled). Please try again shortly.',
+        'Authentication server is taking longer than expected to respond. Please try again in a moment.',
       );
     }
     throw new BridgeHttpError(
@@ -140,7 +140,9 @@ async function callUpstreamJson(
       'Authentication service is currently unreachable or waking up. Please try again in a few seconds.',
     );
   } finally {
-    clearTimeout(timer);
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -503,7 +505,7 @@ export async function handleAuthRequest(
       );
     }
 
-    // 8. Forgot & Reset Password
+    // 8. Forgot & Reset Password (no artificial timeout so slow email delivery can finish cleanly)
     if (subPath === '/forgot-password' && method === 'POST') {
       const body = await parseBodyJson(request);
       const upstream = await callUpstreamJson(
@@ -517,7 +519,7 @@ export async function handleAuthRequest(
           },
           body: JSON.stringify(body),
         },
-        20_000,
+        0,
       );
 
       if (!upstream.ok) {

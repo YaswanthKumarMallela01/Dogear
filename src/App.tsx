@@ -104,6 +104,7 @@ export function App() {
         onThemeChange={(next) => void handleThemeChange(next, false)}
         onSignIn={auth.signIn}
         onSignUp={auth.signUp}
+        onVerifyPopup={auth.verifyWithPopup}
         onVerifyInTab={auth.verifyInTab}
         onClearTurnstileToken={auth.clearPendingTurnstileToken}
         onVerifyMfa={auth.verifyLoginMfa}

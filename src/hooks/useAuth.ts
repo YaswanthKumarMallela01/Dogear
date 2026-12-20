@@ -31,6 +31,7 @@ import {
   consumePendingAuthDraft,
   consumeTurnstileRedirectToken,
   startSameTabTurnstileVerification,
+  verifyHumanWithPopup,
   type PendingAuthDraft,
 } from '../lib/amygdalaTurnstile';
 import { getEnvConfig } from '../lib/env';
@@ -75,6 +76,7 @@ export interface AuthState {
     name?: string,
     turnstileToken?: string,
   ) => Promise<boolean>;
+  verifyWithPopup: () => Promise<string>;
   verifyInTab: (draft: PendingAuthDraft) => void;
   clearPendingTurnstileToken: () => void;
   verifyLoginMfa: (code: string) => Promise<boolean>;
@@ -476,6 +478,12 @@ export function useAuth(): AuthState {
     [syncSupabaseSession],
   );
 
+  const verifyWithPopup = useCallback((): Promise<string> => {
+    return verifyHumanWithPopup({
+      baseUrl: authConfig.amygdalaBaseUrl,
+    });
+  }, [authConfig.amygdalaBaseUrl]);
+
   const verifyInTab = useCallback(
     (draft: PendingAuthDraft) => {
       startSameTabTurnstileVerification({
@@ -667,6 +675,7 @@ export function useAuth(): AuthState {
     notice,
     signIn,
     signUp,
+    verifyWithPopup,
     verifyInTab,
     clearPendingTurnstileToken,
     verifyLoginMfa,

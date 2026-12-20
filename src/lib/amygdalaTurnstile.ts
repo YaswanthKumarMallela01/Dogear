@@ -26,9 +26,19 @@ declare global {
   }
 }
 
+export class TurnstileVerificationError extends Error {
+  popupBlocked: boolean;
+
+  constructor(message: string, options?: { popupBlocked?: boolean }) {
+    super(message);
+    this.name = 'TurnstileVerificationError';
+    this.popupBlocked = Boolean(options?.popupBlocked);
+  }
+}
+
 /**
- * Temporarily saves auth form fields in tab-scoped sessionStorage across the same-tab
- * /verify-bot redirect so users never have to re-type their details on return.
+ * Temporarily saves auth form fields in tab-scoped sessionStorage across the fallback same-tab
+ * /verify-bot redirect so users never have to re-type their details if a popup is blocked.
  */
 export function savePendingAuthDraft(draft: PendingAuthDraft): void {
   if (typeof window === 'undefined') return;
@@ -94,8 +104,132 @@ export function consumeTurnstileRedirectToken(): string | null {
 }
 
 /**
- * Saves form details for the same-tab return trip and navigates to Amygdala's hosted Turnstile
- * verification page via the same-origin proxy (keeping AMYGDALA_API_KEY out of JS bundles).
+ * Primary popup verification flow. Keeps the auth page and <form> mounted so browsers (e.g.
+ * Chrome Password Manager) detect the successful signup/login and offer to save the password.
+ */
+export function verifyHumanWithPopup(opts: {
+  baseUrl?: string;
+  apiKey?: string;
+  timeoutMs?: number;
+} = {}): Promise<string> {
+  const baseUrl = (opts.baseUrl || DEFAULT_AMYGDALA_BASE_URL).replace(/\/+$/, '');
+  const timeoutMs = opts.timeoutMs ?? 180_000;
+
+  if (opts.apiKey?.trim()) {
+    if (typeof window.AmygdalaTurnstile?.verify !== 'function') {
+      return Promise.reject(
+        new TurnstileVerificationError(
+          'Human verification helper is still loading. Please try again in a second.',
+        ),
+      );
+    }
+    return window.AmygdalaTurnstile.verify({
+      apiKey: opts.apiKey.trim(),
+      baseUrl,
+      mode: 'popup',
+      timeoutMs,
+    }).catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : 'Verification cancelled or failed.';
+      throw new TurnstileVerificationError(msg, {
+        popupBlocked: /popup blocked/i.test(msg),
+      });
+    });
+  }
+
+  const expectedOrigin = new URL(baseUrl).origin;
+  const popupUrl = `/api/auth/verify-bot?origin=${encodeURIComponent(window.location.origin)}`;
+  const width = 440;
+  const height = 420;
+  const left = Math.max(0, Math.round((window.screenX || 0) + (window.outerWidth - width) / 2));
+  const top = Math.max(0, Math.round((window.screenY || 0) + (window.outerHeight - height) / 2));
+
+  const popup = window.open(
+    popupUrl,
+    'amygdala_turnstile_verify',
+    `width=${width},height=${height},left=${left},top=${top},menubar=no,toolbar=no,status=no`,
+  );
+
+  if (!popup) {
+    return Promise.reject(
+      new TurnstileVerificationError(
+        'Popup blocked. Allow popups for this site or use same-tab verification below.',
+        { popupBlocked: true },
+      ),
+    );
+  }
+
+  return new Promise<string>((resolve, reject) => {
+    let settled = false;
+
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      window.clearInterval(closeTimer);
+      window.clearTimeout(timeoutTimer);
+    };
+
+    const onMessage = (ev: MessageEvent) => {
+      if (
+        ev.origin !== expectedOrigin ||
+        !ev.data ||
+        typeof ev.data !== 'object' ||
+        (ev.data as { type?: unknown }).type !== 'amygdala:turnstile'
+      ) {
+        return;
+      }
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        popup.close();
+      } catch {
+        // Ignore cross-origin close restrictions.
+      }
+      const payload = ev.data as { token?: unknown; error?: unknown };
+      if (typeof payload.token === 'string' && payload.token.trim()) {
+        resolve(payload.token.trim());
+      } else {
+        reject(
+          new TurnstileVerificationError(
+            typeof payload.error === 'string' && payload.error.trim()
+              ? payload.error.trim()
+              : 'Verification cancelled or failed.',
+          ),
+        );
+      }
+    };
+
+    const closeTimer = window.setInterval(() => {
+      if (popup.closed && !settled) {
+        settled = true;
+        cleanup();
+        reject(
+          new TurnstileVerificationError(
+            'Verification window closed before completing the check. Please try again.',
+          ),
+        );
+      }
+    }, 400);
+
+    const timeoutTimer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        try {
+          popup.close();
+        } catch {
+          // Ignore close failures.
+        }
+        reject(new TurnstileVerificationError('Verification timed out. Please try again.'));
+      }
+    }, timeoutMs);
+
+    window.addEventListener('message', onMessage);
+  });
+}
+
+/**
+ * Fallback redirect flow when a browser blocks popups. Saves form fields transiently so they
+ * restore and auto-submit immediately upon return.
  */
 export function startSameTabTurnstileVerification(opts: {
   draft: PendingAuthDraft;
