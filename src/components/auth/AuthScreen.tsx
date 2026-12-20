@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { CheckCircle2, ArrowLeft, BookOpen, Eye, EyeOff, Flame, Highlighter, KeyRound, Loader2, Mail, ShieldCheck } from 'lucide-react';
 import type { MfaChallengeState } from '../../hooks/useAuth';
-import { TurnstileVerificationError } from '../../lib/amygdalaTurnstile';
+import type { PendingAuthDraft } from '../../lib/amygdalaTurnstile';
 import type { ReaderTheme } from '../../types/domain';
 import { ThemeToggle } from '../layout/ThemeToggle';
 
@@ -16,7 +16,7 @@ interface AuthScreenProps {
   theme?: ReaderTheme;
   loginRequiresTurnstile?: boolean;
   initialTurnstileToken?: string | null;
-  initialTurnstileMode?: 'signin' | 'signup' | null;
+  initialAuthDraft?: PendingAuthDraft | null;
   mfaChallenge?: MfaChallengeState | null;
   initialResetToken?: string | null;
   onThemeChange?: (nextTheme: ReaderTheme) => void;
@@ -27,7 +27,7 @@ interface AuthScreenProps {
     name?: string,
     turnstileToken?: string,
   ) => Promise<boolean>;
-  onVerifyHuman?: (mode: 'popup' | 'redirect', authMode?: 'signin' | 'signup') => Promise<string>;
+  onVerifyInTab?: (draft: PendingAuthDraft) => void;
   onClearTurnstileToken?: () => void;
   onVerifyMfa?: (code: string) => Promise<boolean>;
   onCancelMfa?: () => void;
@@ -43,13 +43,13 @@ export function AuthScreen({
   theme = 'day',
   loginRequiresTurnstile = false,
   initialTurnstileToken = null,
-  initialTurnstileMode = null,
+  initialAuthDraft = null,
   mfaChallenge = null,
   initialResetToken = null,
   onThemeChange,
   onSignIn,
   onSignUp,
-  onVerifyHuman,
+  onVerifyInTab,
   onClearTurnstileToken,
   onVerifyMfa,
   onCancelMfa,
@@ -59,11 +59,11 @@ export function AuthScreen({
   onClearMessages,
 }: AuthScreenProps) {
   const [mode, setMode] = useState<AuthViewMode>(
-    initialResetToken ? 'reset' : (initialTurnstileMode ?? 'signin'),
+    initialResetToken ? 'reset' : (initialAuthDraft?.mode ?? 'signin'),
   );
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [name, setName] = useState(initialAuthDraft?.name ?? '');
+  const [email, setEmail] = useState(initialAuthDraft?.email ?? '');
+  const [password, setPassword] = useState(initialAuthDraft?.password ?? '');
   const [showPassword, setShowPassword] = useState(false);
 
   const [mfaCode, setMfaCode] = useState('');
@@ -72,9 +72,6 @@ export function AuthScreen({
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
 
   const [turnstileToken, setTurnstileToken] = useState(initialTurnstileToken ?? '');
-  const [verifyingHuman, setVerifyingHuman] = useState(false);
-  const [popupBlocked, setPopupBlocked] = useState(false);
-  const [showRedirectOption, setShowRedirectOption] = useState(false);
 
   const [localError, setLocalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -87,26 +84,12 @@ export function AuthScreen({
   function switchMode(nextMode: AuthViewMode) {
     setMode(nextMode);
     setLocalError(null);
-    setPopupBlocked(false);
-    setShowRedirectOption(false);
     onClearMessages();
-  }
-
-  async function handleRedirectVerify() {
-    if (!onVerifyHuman) return;
-    setLocalError(null);
-    const targetMode = mode === 'signup' ? 'signup' : 'signin';
-    try {
-      await onVerifyHuman('redirect', targetMode);
-    } catch (err: unknown) {
-      setLocalError(err instanceof Error ? err.message : 'Unable to start verification.');
-    }
   }
 
   async function handleCredentialsSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLocalError(null);
-    setPopupBlocked(false);
 
     const trimmedName = name.trim();
     if (mode === 'signup' && !trimmedName) {
@@ -125,26 +108,14 @@ export function AuthScreen({
       return;
     }
 
-    let tokenToUse = turnstileToken;
-    if (needsHumanCheck && !tokenToUse && onVerifyHuman) {
-      setVerifyingHuman(true);
-      try {
-        tokenToUse = await onVerifyHuman('popup', mode === 'signup' ? 'signup' : 'signin');
-        setTurnstileToken(tokenToUse);
-        setShowRedirectOption(false);
-      } catch (err: unknown) {
-        const isBlocked = err instanceof TurnstileVerificationError && err.popupBlocked;
-        setPopupBlocked(isBlocked);
-        setShowRedirectOption(true);
-        setLocalError(
-          err instanceof Error
-            ? err.message
-            : 'Human verification failed or was cancelled. Please try again.',
-        );
-        return;
-      } finally {
-        setVerifyingHuman(false);
-      }
+    if (needsHumanCheck && !turnstileToken && onVerifyInTab) {
+      onVerifyInTab({
+        mode: mode === 'signup' ? 'signup' : 'signin',
+        name: trimmedName,
+        email: trimmedEmail,
+        password,
+      });
+      return;
     }
 
     setSubmitting(true);
@@ -154,23 +125,27 @@ export function AuthScreen({
         ok = await onSignIn(
           trimmedEmail,
           password,
-          needsHumanCheck && tokenToUse ? tokenToUse : undefined,
+          needsHumanCheck ? tokenToUseOrUndef(turnstileToken) : undefined,
         );
       } else {
         ok = await onSignUp(
           trimmedEmail,
           password,
           trimmedName,
-          tokenToUse || undefined,
+          turnstileToken || undefined,
         );
       }
-      if (!ok && tokenToUse) {
+      if (!ok && turnstileToken) {
         setTurnstileToken('');
         onClearTurnstileToken?.();
       }
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function tokenToUseOrUndef(tok: string): string | undefined {
+    return tok.trim() || undefined;
   }
 
   async function handleMfaSubmit(event: FormEvent<HTMLFormElement>) {
@@ -326,11 +301,10 @@ export function AuthScreen({
           </div>
         </aside>
 
-        {/* Right Authentication Card — matches showcase height/width across desktop screen */}
+        {/* Right Authentication Card — balanced vertical rhythm across Sign in and Create account */}
         <div className="mx-auto flex w-full max-w-md flex-col justify-stretch lg:col-span-6 lg:max-w-none">
-          <div className="flex h-full flex-col justify-between rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-sm sm:p-7 lg:p-8">
-            <div>
-              <div className="flex items-center justify-between gap-2">
+          <div className="flex h-full flex-col rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-sm sm:p-7 lg:p-8">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] lg:hidden">
                   <BookOpen className="h-4 w-4" aria-hidden="true" />
@@ -343,6 +317,8 @@ export function AuthScreen({
               </div>
               {onThemeChange && <ThemeToggle theme={theme} onChange={onThemeChange} />}
             </div>
+
+            <div className="my-auto py-3">
 
             {mfaChallenge ? (
               <div className="mt-4">
@@ -757,35 +733,23 @@ export function AuthScreen({
                   {needsHumanCheck && turnstileToken && (
                     <div className="flex items-center gap-2 rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-1.5 text-xs text-[var(--success-text)]">
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>Human verification complete — submit to continue.</span>
+                      <span>
+                        Human verification complete — click{' '}
+                        {mode === 'signup' ? 'Create account' : 'Sign in'} to finish.
+                      </span>
                     </div>
                   )}
 
-                  {needsHumanCheck && !turnstileToken && onVerifyHuman && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[11px] text-[var(--text-secondary)]">
-                      <span className="flex items-center gap-1.5">
-                        <ShieldCheck
-                          className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]"
-                          aria-hidden="true"
-                        />
-                        <span>
-                          {popupBlocked
-                            ? 'Popup blocked. Allow popups or verify in this tab.'
-                            : 'Verify you are human via Amygdala popup when submitting.'}
-                        </span>
+                  {needsHumanCheck && !turnstileToken && onVerifyInTab && (
+                    <div className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[11px] text-[var(--text-secondary)]">
+                      <ShieldCheck
+                        className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Next step verifies you in this tab and restores your entered details when
+                        you return.
                       </span>
-                      {(popupBlocked ||
-                        showRedirectOption ||
-                        loginRequiresTurnstile ||
-                        Boolean(displayedError && /turnstile/i.test(displayedError))) && (
-                        <button
-                          type="button"
-                          onClick={() => void handleRedirectVerify()}
-                          className="shrink-0 font-medium text-[var(--accent-primary)] underline"
-                        >
-                          Verify in this tab
-                        </button>
-                      )}
                     </div>
                   )}
 
@@ -809,19 +773,17 @@ export function AuthScreen({
 
                   <button
                     type="submit"
-                    disabled={submitting || verifyingHuman}
+                    disabled={submitting}
                     className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white shadow-xs transition hover:opacity-95 disabled:opacity-60"
                   >
-                    {(submitting || verifyingHuman) && (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    )}
+                    {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                     <span>
-                      {verifyingHuman
-                        ? 'Waiting for verification...'
-                        : mode === 'signin'
-                          ? loginRequiresTurnstile && !turnstileToken
-                            ? "Verify you're human & sign in"
-                            : 'Sign in'
+                      {mode === 'signin'
+                        ? loginRequiresTurnstile && !turnstileToken
+                          ? 'Verify & sign in'
+                          : 'Sign in'
+                        : !turnstileToken && onVerifyInTab
+                          ? 'Verify & create account'
                           : 'Create account'}
                     </span>
                   </button>

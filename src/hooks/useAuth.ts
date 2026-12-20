@@ -28,10 +28,10 @@ import {
   type SupabaseBridgeResult,
 } from '../lib/amygdalaClient';
 import {
-  consumePendingTurnstileMode,
+  consumePendingAuthDraft,
   consumeTurnstileRedirectToken,
-  rememberPendingTurnstileMode,
-  verifyHumanWithAmygdala,
+  startSameTabTurnstileVerification,
+  type PendingAuthDraft,
 } from '../lib/amygdalaTurnstile';
 import { getEnvConfig } from '../lib/env';
 import { extractUrlAuthParams, type InitialUrlAuthState } from '../lib/oauthCallback';
@@ -61,7 +61,7 @@ export interface AuthState {
   mfaChallenge: MfaChallengeState | null;
   initialResetToken: string | null;
   initialTurnstileToken: string | null;
-  initialTurnstileMode: 'signin' | 'signup' | null;
+  initialAuthDraft: PendingAuthDraft | null;
   bridgeStatus: AuthBridgeStatus;
   bridgeEmail: string | null;
   bridgeErrorCode: string | null;
@@ -75,7 +75,7 @@ export interface AuthState {
     name?: string,
     turnstileToken?: string,
   ) => Promise<boolean>;
-  verifyHuman: (mode: 'popup' | 'redirect', authMode?: 'signin' | 'signup') => Promise<string>;
+  verifyInTab: (draft: PendingAuthDraft) => void;
   clearPendingTurnstileToken: () => void;
   verifyLoginMfa: (code: string) => Promise<boolean>;
   cancelMfaChallenge: () => void;
@@ -105,7 +105,7 @@ let cachedBootPromise: Promise<{
   restored: { accessToken: string; user: AmygdalaUser } | null;
   oauthError: string | null;
   turnstileRedirectToken: string | null;
-  turnstileRedirectMode: 'signin' | 'signup' | null;
+  authDraft: PendingAuthDraft | null;
 }> | null = null;
 
 function runBootSequenceOnce() {
@@ -115,7 +115,8 @@ function runBootSequenceOnce() {
 
   cachedBootPromise = (async () => {
     const turnstileRedirectToken = consumeTurnstileRedirectToken();
-    const turnstileRedirectMode = turnstileRedirectToken ? consumePendingTurnstileMode() : null;
+    const rawDraft = consumePendingAuthDraft();
+    const authDraft = turnstileRedirectToken ? rawDraft : null;
     const urlParams = extractUrlAuthParams();
     const configPromise = fetchAmygdalaConfig().catch(() => DEFAULT_CONFIG);
 
@@ -127,7 +128,7 @@ function runBootSequenceOnce() {
         restored: null,
         oauthError: urlParams.oauthError,
         turnstileRedirectToken,
-        turnstileRedirectMode,
+        authDraft,
       };
     }
 
@@ -146,7 +147,7 @@ function runBootSequenceOnce() {
           restored: sessionRes,
           oauthError: null,
           turnstileRedirectToken,
-          turnstileRedirectMode,
+          authDraft,
         };
       } catch (err: unknown) {
         const config = await configPromise;
@@ -156,7 +157,7 @@ function runBootSequenceOnce() {
           restored: null,
           oauthError: err instanceof Error ? err.message : 'Unable to complete OAuth sign-in.',
           turnstileRedirectToken,
-          turnstileRedirectMode,
+          authDraft,
         };
       }
     }
@@ -168,7 +169,7 @@ function runBootSequenceOnce() {
       restored,
       oauthError: null,
       turnstileRedirectToken,
-      turnstileRedirectMode,
+      authDraft,
     };
   })();
 
@@ -190,9 +191,7 @@ export function useAuth(): AuthState {
   const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeState | null>(null);
   const [initialResetToken, setInitialResetToken] = useState<string | null>(null);
   const [initialTurnstileToken, setInitialTurnstileToken] = useState<string | null>(null);
-  const [initialTurnstileMode, setInitialTurnstileMode] = useState<'signin' | 'signup' | null>(
-    null,
-  );
+  const [initialAuthDraft, setInitialAuthDraft] = useState<PendingAuthDraft | null>(null);
 
   const [bridgeStatus, setBridgeStatus] = useState<AuthBridgeStatus>('idle');
   const [bridgeEmail, setBridgeEmail] = useState<string | null>(null);
@@ -282,7 +281,7 @@ export function useAuth(): AuthState {
         }
         if (boot.turnstileRedirectToken) {
           setInitialTurnstileToken(boot.turnstileRedirectToken);
-          setInitialTurnstileMode(boot.turnstileRedirectMode ?? 'signup');
+          setInitialAuthDraft(boot.authDraft);
         }
         if (boot.oauthError) {
           setError(boot.oauthError);
@@ -384,7 +383,7 @@ export function useAuth(): AuthState {
         setLoginFailureCount(0);
         setLoginRequiresTurnstile(false);
         setInitialTurnstileToken(null);
-        setInitialTurnstileMode(null);
+        setInitialAuthDraft(null);
         setAmygdalaUser(res.user);
         await syncSupabaseSession();
         return true;
@@ -403,13 +402,10 @@ export function useAuth(): AuthState {
     [syncSupabaseSession],
   );
 
-  const verifyHuman = useCallback(
-    (mode: 'popup' | 'redirect', authMode?: 'signin' | 'signup'): Promise<string> => {
-      if (mode === 'redirect' && authMode) {
-        rememberPendingTurnstileMode(authMode);
-      }
-      return verifyHumanWithAmygdala({
-        mode,
+  const verifyInTab = useCallback(
+    (draft: PendingAuthDraft) => {
+      startSameTabTurnstileVerification({
+        draft,
         baseUrl: authConfig.amygdalaBaseUrl,
       });
     },
@@ -418,7 +414,7 @@ export function useAuth(): AuthState {
 
   const clearPendingTurnstileToken = useCallback(() => {
     setInitialTurnstileToken(null);
-    setInitialTurnstileMode(null);
+    setInitialAuthDraft(null);
   }, []);
 
   const verifyLoginMfa = useCallback(
@@ -588,7 +584,7 @@ export function useAuth(): AuthState {
     mfaChallenge,
     initialResetToken,
     initialTurnstileToken,
-    initialTurnstileMode,
+    initialAuthDraft,
     bridgeStatus,
     bridgeEmail,
     bridgeErrorCode,
@@ -597,7 +593,7 @@ export function useAuth(): AuthState {
     notice,
     signIn,
     signUp,
-    verifyHuman,
+    verifyInTab,
     clearPendingTurnstileToken,
     verifyLoginMfa,
     cancelMfaChallenge,

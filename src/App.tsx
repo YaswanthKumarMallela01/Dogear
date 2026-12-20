@@ -98,13 +98,13 @@ export function App() {
         theme={theme}
         loginRequiresTurnstile={auth.loginRequiresTurnstile}
         initialTurnstileToken={auth.initialTurnstileToken}
-        initialTurnstileMode={auth.initialTurnstileMode}
+        initialAuthDraft={auth.initialAuthDraft}
         mfaChallenge={auth.mfaChallenge}
         initialResetToken={auth.initialResetToken}
         onThemeChange={(next) => void handleThemeChange(next, false)}
         onSignIn={auth.signIn}
         onSignUp={auth.signUp}
-        onVerifyHuman={auth.verifyHuman}
+        onVerifyInTab={auth.verifyInTab}
         onClearTurnstileToken={auth.clearPendingTurnstileToken}
         onVerifyMfa={auth.verifyLoginMfa}
         onCancelMfa={auth.cancelMfaChallenge}
