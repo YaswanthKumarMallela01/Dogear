@@ -6,7 +6,7 @@ Dogear turns your PDF books into a realistic page-turning book and helps you bui
 
 ## Features
 
-- **Private Library & Cloud Sync:** Email/password auth via Supabase, private `{user_id}/{book_id}.pdf` storage bucket, Row Level Security on all 8 Postgres tables, 50 MB/file & 1 GB account quota checks, Page 1 cover thumbnails, TUS upload progress bar, editable title/author, and full delete confirmation (removing storage file, DB records, and local cache).
+- **Private Library & Amygdala Auth Bridge:** Authentication powered by Amygdala Auth-as-a-Service (email/password, Google & GitHub OAuth, 2FA/TOTP MFA, password reset, Cloudflare Turnstile, and server-side RS256 JWKS verification + `HttpOnly` refresh cookies via Cloudflare Pages Functions), bridged 1:1 to Supabase Row Level Security so existing books stay isolated and protected under `{user_id}/{book_id}.pdf`. Includes 50 MB/file & 1 GB account quota checks, Page 1 cover thumbnails, TUS upload progress bar, editable title/author, and full delete confirmation (removing storage file, DB records, and local cache).
 - **Offline Bandwidth Saving:** Downloads each PDF once into IndexedDB on first open and clears the local cache automatically on sign-out.
 - **Realistic Book Reader:** Two-page spread on desktop / single page on narrow screens via `@openpageflip/core`, CC0/Public-Domain paper turn sound (`public/sounds/page-turn.ogg`) with mute & volume slider, keyboard (`ArrowLeft`/`ArrowRight`) and corner/button navigation, jump-to-page, resume at last page, fullscreen (`F` / `Esc`) with auto-hiding toolbar, and Day / Sepia / Night themes.
 - **Sharp Zoom & Magnifier:** Zoom `100%`–`300%` (buttons, `+`/`-`/`0`, `Ctrl+scroll`) re-rendering PDF pages and text layers sharply with pan support, plus a cursor-following high-resolution magnifying lens (`M`).
@@ -34,12 +34,17 @@ Copy `.env.example` to `.env` in the repository root (`Dogear/.env`):
 ```bash
 cp .env.example .env
 ```
-Open `.env` and fill in the two public keys from **Supabase Dashboard → Project Settings → API**:
+Open `.env` and fill in your Supabase keys from **Supabase Dashboard → Project Settings → API**, plus your Amygdala Auth key:
 ```env
 VITE_SUPABASE_URL=https://your-project-ref.supabase.co
 VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
+
+# Server-only secrets (used by Vite dev middleware locally and Cloudflare Pages Functions in production)
+SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
+AMYGDALA_BASE_URL=https://amygdala-api-37nt.onrender.com
+AMYGDALA_API_KEY=YOUR_API_KEY_HERE
 ```
-> Never put `service_role` keys, AI API keys, or PDF books in `.env` or Git.
+> Never prefix `SUPABASE_SERVICE_ROLE_KEY` or `AMYGDALA_API_KEY` with `VITE_`, and never commit `.env`, `service_role` keys, AI API keys, or PDF books to Git.
 
 ### 3. Apply Supabase SQL migrations
 Run the files in `supabase/migrations/` in order inside **Supabase Dashboard → SQL Editor**:
@@ -47,6 +52,7 @@ Run the files in `supabase/migrations/` in order inside **Supabase Dashboard →
 2. `supabase/migrations/202612130002_storage_books_bucket.sql` — Private `books` bucket and `storage.objects` policies
 3. `supabase/migrations/202612130003_increment_reading_session.sql` — Atomic `increment_reading_session` RPC for reading habit deltas
 4. `supabase/migrations/202612130004_table_grants.sql` — Explicit `authenticated` table & RPC grants (also included in `0001`/`0003` for fresh setups)
+5. `supabase/migrations/202612200001_amygdala_user_links.sql` — Server-only `amygdala_user_links` identity bridge preserving existing user libraries cleanly
 
 ### 4. Start locally & verify
 ```bash
@@ -71,7 +77,10 @@ npm run build      # Build production bundle into dist/
 4. Add environment variables under **Settings → Environment variables** (Production & Preview):
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
-5. Deploy, then add your `*.pages.dev` URL under **Supabase → Authentication → URL Configuration → Site URL** and **Redirect URLs**.
+   - `SUPABASE_SERVICE_ROLE_KEY` (mark as Secret / Encrypted)
+   - `AMYGDALA_BASE_URL` (`https://amygdala-api-37nt.onrender.com`)
+   - `AMYGDALA_API_KEY` (mark as Secret / Encrypted)
+5. Deploy (`functions/api/auth/[[path]].ts` automatically deploys as Cloudflare Pages Functions), then add `https://dogear-32p.pages.dev` (and `http://localhost:5173` for local dev) to your **Amygdala API key Allowed Origins**, **Cloudflare Turnstile allowed domains**, and **Supabase → Authentication → URL Configuration → Site URL**.
 
 ### Option 2: Vercel / Netlify
 - **Vercel:** Connect GitHub repo (`vercel.json` SPA rewrites already included), build command `npm run build`, output `dist`, add both `VITE_SUPABASE_*` env vars.
