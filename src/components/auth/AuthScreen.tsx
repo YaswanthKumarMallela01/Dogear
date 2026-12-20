@@ -678,7 +678,15 @@ export function AuthScreen({
                   </div>
                 )}
 
-                <form onSubmit={handleCredentialsSubmit} className="mt-2.5 space-y-2.5" noValidate>
+                <form
+                  key={mode}
+                  method="post"
+                  action={mode === 'signin' ? '/api/auth/login' : '/api/auth/signup'}
+                  autoComplete="on"
+                  onSubmit={handleCredentialsSubmit}
+                  className="mt-2.5 space-y-2.5"
+                  noValidate
+                >
                   {mode === 'signup' && (
                     <div>
                       <label htmlFor="auth-name" className="block text-xs font-medium">
@@ -686,6 +694,7 @@ export function AuthScreen({
                       </label>
                       <input
                         id="auth-name"
+                        name="name"
                         type="text"
                         autoComplete="name"
                         required
@@ -703,8 +712,9 @@ export function AuthScreen({
                     </label>
                     <input
                       id="auth-email"
+                      name="username"
                       type="email"
-                      autoComplete="email"
+                      autoComplete="username"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
@@ -731,6 +741,7 @@ export function AuthScreen({
                     <div className="relative mt-1">
                       <input
                         id="auth-password"
+                        name="password"
                         type={showPassword ? 'text' : 'password'}
                         autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
                         required

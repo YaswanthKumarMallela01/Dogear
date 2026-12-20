@@ -34,6 +34,7 @@ import {
   verifyHumanWithPopup,
   type PendingAuthDraft,
 } from '../lib/amygdalaTurnstile';
+import { offerBrowserPasswordSave } from '../lib/credentialManager';
 import { getEnvConfig } from '../lib/env';
 import { extractUrlAuthParams, type InitialUrlAuthState } from '../lib/oauthCallback';
 import { clearAllCachedPdfs } from '../lib/pdfCache';
@@ -178,6 +179,11 @@ function runBootSequenceOnce() {
             ...(rawDraft.name.trim() ? { name: rawDraft.name.trim() } : {}),
             turnstileToken: turnstileRedirectToken,
           });
+          void offerBrowserPasswordSave({
+            email: rawDraft.email.trim(),
+            password: rawDraft.password,
+            name: rawDraft.name.trim() || res.user.name || undefined,
+          });
           return {
             urlParams,
             config,
@@ -205,6 +211,11 @@ function runBootSequenceOnce() {
             authDraft: null,
           };
         }
+        void offerBrowserPasswordSave({
+          email: rawDraft.email.trim(),
+          password: rawDraft.password,
+          name: res.user.name ?? undefined,
+        });
         return {
           urlParams,
           config,
@@ -421,6 +432,11 @@ export function useAuth(): AuthState {
         setLoginFailureCount(0);
         setLoginRequiresTurnstile(false);
         setMfaChallenge(null);
+        void offerBrowserPasswordSave({
+          email: trimmedEmail,
+          password,
+          name: res.user.name ?? undefined,
+        });
         setAmygdalaUser(res.user);
         await syncSupabaseSession();
         return true;
@@ -460,6 +476,11 @@ export function useAuth(): AuthState {
         setLoginRequiresTurnstile(false);
         setInitialTurnstileToken(null);
         setInitialAuthDraft(null);
+        void offerBrowserPasswordSave({
+          email: email.trim(),
+          password,
+          name: name?.trim() || res.user.name || undefined,
+        });
         setAmygdalaUser(res.user);
         await syncSupabaseSession();
         return true;
