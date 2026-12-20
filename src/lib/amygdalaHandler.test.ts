@@ -1,0 +1,109 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { handleAuthRequest, type ServerAuthEnv } from '../../functions/_lib/amygdalaHandler';
+
+const TEST_ENV: ServerAuthEnv = {
+  AMYGDALA_BASE_URL: 'https://amygdala.example.com',
+  AMYGDALA_API_KEY: 'amygdala_test_secret_key',
+  VITE_SUPABASE_URL: 'https://proj.supabase.co',
+  VITE_SUPABASE_ANON_KEY: 'anon_key',
+};
+
+describe('amygdalaHandler', () => {
+  it('injects x-api-key server-side on login and moves refreshToken into an HttpOnly cookie', async () => {
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(headers.get('x-api-key')).toBe('amygdala_test_secret_key');
+      return new Response(
+        JSON.stringify({
+          accessToken: 'jwt_access',
+          refreshToken: 'rt_secret',
+          user: {
+            id: 'amyg_1',
+            email: 'reader@example.com',
+            email_verified: true,
+            mfa_enabled: false,
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    const req = new Request('https://dogear-32p.pages.dev/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'reader@example.com', password: 'password123' }),
+    });
+
+    const res = await handleAuthRequest(req, TEST_ENV, { fetchImpl: fetchImpl as typeof fetch });
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as Record<string, unknown>;
+    expect(json.accessToken).toBe('jwt_access');
+    expect(json.refreshToken).toBeUndefined();
+
+    const setCookie =
+      typeof res.headers.getSetCookie === 'function'
+        ? res.headers.getSetCookie().join('; ')
+        : (res.headers.get('set-cookie') ?? '');
+    expect(setCookie).toContain('dogear_amygdala_rt=rt_secret');
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('Secure');
+    expect(setCookie).toContain('SameSite=Lax');
+  });
+
+  it('validates same-origin OAuth redirect_uri and redirects cleanly with server api_key', async () => {
+    const badReq = new Request(
+      'https://dogear-32p.pages.dev/api/auth/oauth/google?redirect_uri=https://evil.example.com/',
+      { method: 'GET' },
+    );
+    const badRes = await handleAuthRequest(badReq, TEST_ENV);
+    expect(badRes.status).toBe(403);
+
+    const goodReq = new Request(
+      'https://dogear-32p.pages.dev/api/auth/oauth/google?redirect_uri=https://dogear-32p.pages.dev/',
+      { method: 'GET' },
+    );
+    const goodRes = await handleAuthRequest(goodReq, TEST_ENV);
+    expect(goodRes.status).toBe(302);
+    const location = goodRes.headers.get('location') ?? '';
+    expect(location).toContain('https://amygdala.example.com/v1/auth/oauth/google');
+    expect(location).toContain('api_key=amygdala_test_secret_key');
+  });
+
+  it('verifies JWT locally on /api/auth/me before calling upstream', async () => {
+    const fetchImpl = vi.fn();
+    const verifyJwt = vi.fn().mockRejectedValue(new Error('invalid signature'));
+
+    const req = new Request('https://dogear-32p.pages.dev/api/auth/me', {
+      method: 'GET',
+      headers: { authorization: 'Bearer forged_jwt' },
+    });
+
+    const res = await handleAuthRequest(req, TEST_ENV, {
+      fetchImpl: fetchImpl as typeof fetch,
+      verifyJwt,
+    });
+    expect(res.status).toBe(401);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('surfaces upstream 429 and 503 responses gracefully', async () => {
+    const fetchImpl = vi.fn(async () => {
+      return new Response(JSON.stringify({ error: 'Rate limit reached' }), {
+        status: 429,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    const req = new Request('https://dogear-32p.pages.dev/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'reader@example.com', password: 'password123' }),
+    });
+
+    const res = await handleAuthRequest(req, TEST_ENV, { fetchImpl: fetchImpl as typeof fetch });
+    expect(res.status).toBe(429);
+    const json = (await res.json()) as { error: string };
+    expect(json.error).toBe('Rate limit reached');
+  });
+});

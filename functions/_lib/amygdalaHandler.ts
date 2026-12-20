@@ -1,0 +1,661 @@
+import {
+  buildClearRefreshCookieHeader,
+  buildRefreshCookieHeader,
+  isHttpsRequest,
+  parseCookie,
+  REFRESH_COOKIE_NAME,
+} from './cookies.ts';
+import { extractBearerToken, verifyAmygdalaAccessToken, type VerifiedAmygdalaClaims } from './jwtVerifier.ts';
+import {
+  bridgeAmygdalaToSupabase,
+  BridgeHttpError,
+  deleteLinkedSupabaseUser,
+  linkLegacySupabaseAccount,
+} from './supabaseBridge.ts';
+
+export interface ServerAuthEnv {
+  AMYGDALA_BASE_URL?: string;
+  AMYGDALA_API_KEY?: string;
+  VITE_SUPABASE_URL?: string;
+  VITE_SUPABASE_ANON_KEY?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
+}
+
+export interface HandlerDeps {
+  fetchImpl?: typeof fetch;
+  verifyJwt?: (token: string, baseUrl: string) => Promise<VerifiedAmygdalaClaims>;
+}
+
+const DEFAULT_AMYGDALA_BASE_URL = 'https://amygdala-api-37nt.onrender.com';
+
+interface UpstreamUser {
+  id: string;
+  email: string;
+  name?: string | null;
+  email_verified?: boolean;
+  mfa_enabled?: boolean;
+  created_at?: string;
+}
+
+function getBaseUrl(env: ServerAuthEnv): string {
+  const raw = (env.AMYGDALA_BASE_URL ?? '').trim();
+  return (raw || DEFAULT_AMYGDALA_BASE_URL).replace(/\/+$/, '');
+}
+
+function getApiKey(env: ServerAuthEnv): string {
+  const key = (env.AMYGDALA_API_KEY ?? '').trim();
+  if (!key || key === 'YOUR_API_KEY_HERE') {
+    throw new BridgeHttpError(
+      503,
+      'AMYGDALA_NOT_CONFIGURED',
+      'AMYGDALA_API_KEY is missing or placeholder in server environment variables.',
+    );
+  }
+  return key;
+}
+
+function jsonResponse(
+  body: unknown,
+  status: number = 200,
+  extraHeaders?: Record<string, string>,
+): Response {
+  const headers = new Headers({
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  });
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      headers.set(k, v);
+    }
+  }
+  return new Response(JSON.stringify(body), { status, headers });
+}
+
+function normalizeStatusMessage(status: number, rawMessage?: string): string {
+  const trimmed = rawMessage?.trim();
+  if (trimmed) return trimmed;
+  switch (status) {
+    case 400:
+      return 'Invalid request details. Please check your input and try again.';
+    case 401:
+      return 'Authentication failed or your session expired.';
+    case 403:
+      return 'Access denied for this request or origin.';
+    case 409:
+      return 'An account with this email already exists.';
+    case 429:
+      return 'Too many attempts. Please wait a moment before trying again.';
+    case 503:
+      return 'Authentication service is waking up or temporarily unavailable. Please retry in a moment.';
+    default:
+      return 'Unable to complete authentication request.';
+  }
+}
+
+async function parseJsonSafe<T = Record<string, unknown>>(response: Response): Promise<T | null> {
+  const text = await response.text().catch(() => '');
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function parseBodyJson(request: Request): Promise<Record<string, unknown>> {
+  const text = await request.text().catch(() => '');
+  if (!text.trim()) return {};
+  try {
+    const parsed = JSON.parse(text);
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    throw new BridgeHttpError(400, 'INVALID_JSON', 'Invalid JSON request body.');
+  }
+}
+
+async function callUpstreamJson(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+): Promise<{ status: number; ok: boolean; data: Record<string, unknown> | null }> {
+  try {
+    const res = await fetchImpl(url, init);
+    const data = await parseJsonSafe<Record<string, unknown>>(res);
+    return { status: res.status, ok: res.ok, data };
+  } catch {
+    throw new BridgeHttpError(
+      503,
+      'UPSTREAM_UNAVAILABLE',
+      'Authentication service is currently unreachable or waking up. Please try again in a few seconds.',
+    );
+  }
+}
+
+async function fetchMeUpstream(
+  fetchImpl: typeof fetch,
+  baseUrl: string,
+  apiKey: string,
+  accessToken: string,
+): Promise<{ ok: boolean; status: number; user: UpstreamUser | null; error?: string }> {
+  const res = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/me`, {
+    method: 'GET',
+    headers: {
+      'x-api-key': apiKey,
+      authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  if (!res.ok || !res.data || typeof res.data.id !== 'string') {
+    return {
+      ok: false,
+      status: res.status,
+      user: null,
+      error: normalizeStatusMessage(res.status, res.data?.error as string | undefined),
+    };
+  }
+
+  return {
+    ok: true,
+    status: res.status,
+    user: res.data as unknown as UpstreamUser,
+  };
+}
+
+function toBridgeConfig(env: ServerAuthEnv) {
+  return {
+    supabaseUrl: (env.VITE_SUPABASE_URL ?? '').trim(),
+    supabaseAnonKey: (env.VITE_SUPABASE_ANON_KEY ?? '').trim(),
+    supabaseServiceRoleKey: (env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim(),
+  };
+}
+
+/**
+ * Handles all /api/auth/* requests in both Cloudflare Pages Functions and Vite local dev middleware.
+ */
+export async function handleAuthRequest(
+  request: Request,
+  env: ServerAuthEnv,
+  deps: HandlerDeps = {},
+): Promise<Response> {
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const verifyJwt = deps.verifyJwt ?? verifyAmygdalaAccessToken;
+  const url = new URL(request.url);
+  const subPath = url.pathname.replace(/^\/api\/auth/, '') || '/';
+  const method = request.method.toUpperCase();
+  const baseUrl = getBaseUrl(env);
+  const https = isHttpsRequest(request);
+
+  try {
+    // 1. Public config (Turnstile site key & app name)
+    if (subPath === '/config' && method === 'GET') {
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/config`, { method: 'GET' });
+      if (!upstream.ok || !upstream.data) {
+        return jsonResponse(
+          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
+          upstream.status || 503,
+        );
+      }
+      return jsonResponse(upstream.data, 200);
+    }
+
+    // 2. OAuth initiate redirect (Google / GitHub PKCE)
+    if ((subPath === '/oauth/google' || subPath === '/oauth/github') && method === 'GET') {
+      const provider = subPath.endsWith('/google') ? 'google' : 'github';
+      const apiKey = getApiKey(env);
+      const requestedRedirect = url.searchParams.get('redirect_uri') ?? `${url.origin}/`;
+
+      let parsedRedirect: URL;
+      try {
+        parsedRedirect = new URL(requestedRedirect, url.origin);
+      } catch {
+        return jsonResponse({ error: 'Invalid redirect_uri parameter.' }, 400);
+      }
+
+      if (parsedRedirect.origin !== url.origin) {
+        return jsonResponse({ error: 'redirect_uri must match current application origin.' }, 403);
+      }
+
+      const target = new URL(`${baseUrl}/v1/auth/oauth/${provider}`);
+      target.searchParams.set('api_key', apiKey);
+      target.searchParams.set('redirect_uri', parsedRedirect.toString());
+
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: target.toString(),
+          'cache-control': 'no-store',
+        },
+      });
+    }
+
+    const apiKey = getApiKey(env);
+
+    // 3. Signup
+    if (subPath === '/signup' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/signup`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify(body),
+      });
+
+      if (!upstream.ok || !upstream.data) {
+        return jsonResponse(
+          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
+          upstream.status,
+        );
+      }
+
+      const accessToken = upstream.data.accessToken as string | undefined;
+      const refreshToken = upstream.data.refreshToken as string | undefined;
+      const user = upstream.data.user;
+
+      if (!accessToken) {
+        return jsonResponse({ error: 'Signup response did not include an access token.' }, 502);
+      }
+
+      const headers: Record<string, string> = {};
+      if (refreshToken) {
+        headers['set-cookie'] = buildRefreshCookieHeader(refreshToken, https);
+      }
+      return jsonResponse({ accessToken, user }, 200, headers);
+    }
+
+    // 4. Login (direct tokens or MFA challenge)
+    if (subPath === '/login' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/login`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify(body),
+      });
+
+      if (!upstream.ok || !upstream.data) {
+        return jsonResponse(
+          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
+          upstream.status,
+        );
+      }
+
+      if (upstream.data.mfaRequired && typeof upstream.data.mfaToken === 'string') {
+        return jsonResponse(
+          {
+            mfaRequired: true,
+            mfaToken: upstream.data.mfaToken,
+          },
+          200,
+        );
+      }
+
+      const accessToken = upstream.data.accessToken as string | undefined;
+      const refreshToken = upstream.data.refreshToken as string | undefined;
+      const user = upstream.data.user;
+
+      if (!accessToken) {
+        return jsonResponse({ error: 'Login response did not include an access token.' }, 502);
+      }
+
+      const headers: Record<string, string> = {};
+      if (refreshToken) {
+        headers['set-cookie'] = buildRefreshCookieHeader(refreshToken, https);
+      }
+      return jsonResponse({ accessToken, user }, 200, headers);
+    }
+
+    // 5. Silent token refresh using rotating HttpOnly cookie
+    if (subPath === '/refresh' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const cookieToken = parseCookie(request.headers.get('cookie'), REFRESH_COOKIE_NAME);
+      const refreshToken =
+        cookieToken || (typeof body.refreshToken === 'string' ? body.refreshToken.trim() : '');
+
+      if (!refreshToken) {
+        return jsonResponse({ error: 'No active refresh session.' }, 401);
+      }
+
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify({ refreshToken }),
+      });
+
+      if (!upstream.ok || !upstream.data) {
+        const headers: Record<string, string> = {};
+        if (upstream.status === 401 || upstream.status === 403) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
+        return jsonResponse(
+          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
+          upstream.status,
+          headers,
+        );
+      }
+
+      const accessToken = upstream.data.accessToken as string | undefined;
+      const nextRefreshToken = upstream.data.refreshToken as string | undefined;
+      if (!accessToken) {
+        return jsonResponse({ error: 'Refresh response missing accessToken.' }, 502);
+      }
+
+      let claims: VerifiedAmygdalaClaims;
+      try {
+        claims = await verifyJwt(accessToken, baseUrl);
+      } catch {
+        return jsonResponse(
+          { error: 'Refreshed token failed signature verification.' },
+          401,
+          { 'set-cookie': buildClearRefreshCookieHeader(https) },
+        );
+      }
+
+      const meRes = await fetchMeUpstream(fetchImpl, baseUrl, apiKey, accessToken);
+      const user: UpstreamUser = meRes.user ?? {
+        id: claims.sub,
+        email: claims.email,
+        name: typeof claims.name === 'string' ? claims.name : undefined,
+        mfa_enabled: Boolean(claims.mfa_verified),
+      };
+
+      const headers: Record<string, string> = {};
+      if (nextRefreshToken) {
+        headers['set-cookie'] = buildRefreshCookieHeader(nextRefreshToken, https);
+      }
+      return jsonResponse({ accessToken, user }, 200, headers);
+    }
+
+    // 6. Store OAuth hash tokens safely (verify accessToken locally via JWKS + save HttpOnly cookie)
+    if (subPath === '/session' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const accessToken = typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
+      const refreshToken = typeof body.refreshToken === 'string' ? body.refreshToken.trim() : '';
+
+      if (!accessToken) {
+        return jsonResponse({ error: 'Missing accessToken.' }, 400);
+      }
+
+      let claims: VerifiedAmygdalaClaims;
+      try {
+        claims = await verifyJwt(accessToken, baseUrl);
+      } catch {
+        return jsonResponse({ error: 'OAuth access token failed signature verification.' }, 401);
+      }
+
+      const meRes = await fetchMeUpstream(fetchImpl, baseUrl, apiKey, accessToken);
+      if (!meRes.ok || !meRes.user) {
+        return jsonResponse(
+          { error: meRes.error ?? 'Unable to verify user profile with Amygdala.' },
+          meRes.status || 401,
+        );
+      }
+
+      const headers: Record<string, string> = {};
+      if (refreshToken) {
+        headers['set-cookie'] = buildRefreshCookieHeader(refreshToken, https);
+      }
+      return jsonResponse(
+        {
+          accessToken,
+          user: {
+            ...meRes.user,
+            email: meRes.user.email || claims.email,
+          },
+        },
+        200,
+        headers,
+      );
+    }
+
+    // 7. Logout (revoke upstream refresh token + clear HttpOnly cookie)
+    if (subPath === '/logout' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const cookieToken = parseCookie(request.headers.get('cookie'), REFRESH_COOKIE_NAME);
+      const refreshToken =
+        cookieToken || (typeof body.refreshToken === 'string' ? body.refreshToken.trim() : '');
+
+      if (refreshToken) {
+        await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/logout`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-api-key': apiKey,
+          },
+          body: JSON.stringify({ refreshToken }),
+        }).catch(() => null);
+      }
+
+      return jsonResponse(
+        { ok: true },
+        200,
+        { 'set-cookie': buildClearRefreshCookieHeader(https) },
+      );
+    }
+
+    // 8. Forgot & Reset Password
+    if (subPath === '/forgot-password' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/forgot-password`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify(body),
+      });
+
+      if (!upstream.ok) {
+        return jsonResponse(
+          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
+          upstream.status,
+        );
+      }
+      return jsonResponse(upstream.data ?? { ok: true }, 200);
+    }
+
+    if (subPath === '/reset-password' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/reset-password`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify(body),
+      });
+
+      if (!upstream.ok) {
+        return jsonResponse(
+          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
+          upstream.status,
+        );
+      }
+      return jsonResponse(upstream.data ?? { ok: true }, 200);
+    }
+
+    // 9. MFA verify (accepts Bearer mfaToken during login challenge OR Bearer accessToken during enrollment)
+    if (subPath === '/mfa/verify' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const bearer =
+        extractBearerToken(request) ||
+        (typeof body.mfaToken === 'string' ? body.mfaToken.trim() : '');
+
+      if (!bearer) {
+        return jsonResponse({ error: 'Missing MFA or access token.' }, 401);
+      }
+
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/mfa/verify`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+          authorization: `Bearer ${bearer}`,
+        },
+        body: JSON.stringify({ code: body.code }),
+      });
+
+      if (!upstream.ok || !upstream.data) {
+        return jsonResponse(
+          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
+          upstream.status,
+        );
+      }
+
+      const accessToken = upstream.data.accessToken as string | undefined;
+      const refreshToken = upstream.data.refreshToken as string | undefined;
+      const headers: Record<string, string> = {};
+      if (refreshToken) {
+        headers['set-cookie'] = buildRefreshCookieHeader(refreshToken, https);
+      }
+
+      if (accessToken) {
+        return jsonResponse({ accessToken, user: upstream.data.user }, 200, headers);
+      }
+
+      return jsonResponse(upstream.data, 200, headers);
+    }
+
+    // Authenticated routes below verify the Amygdala RS256 JWT locally using cached JWKS first.
+    const bearerToken = extractBearerToken(request);
+    if (!bearerToken) {
+      return jsonResponse({ error: 'Missing Bearer access token.' }, 401);
+    }
+
+    let claims: VerifiedAmygdalaClaims;
+    try {
+      claims = await verifyJwt(bearerToken, baseUrl);
+    } catch {
+      return jsonResponse({ error: 'Invalid or expired access token.' }, 401);
+    }
+
+    // 10. MFA Enrollment & Disable
+    if (subPath === '/mfa/enroll' && (method === 'POST' || method === 'DELETE')) {
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/mfa/enroll`, {
+        method,
+        headers: {
+          'x-api-key': apiKey,
+          authorization: `Bearer ${bearerToken}`,
+        },
+      });
+
+      if (!upstream.ok) {
+        return jsonResponse(
+          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
+          upstream.status,
+        );
+      }
+      return jsonResponse(upstream.data ?? { ok: true }, 200);
+    }
+
+    // 11. Current user profile (/me GET, PATCH, DELETE)
+    if (subPath === '/me' && (method === 'GET' || method === 'PATCH' || method === 'DELETE')) {
+      const body = method === 'PATCH' ? await parseBodyJson(request) : undefined;
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/me`, {
+        method,
+        headers: {
+          ...(method === 'PATCH' ? { 'content-type': 'application/json' } : {}),
+          'x-api-key': apiKey,
+          authorization: `Bearer ${bearerToken}`,
+        },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+
+      if (!upstream.ok) {
+        return jsonResponse(
+          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
+          upstream.status,
+        );
+      }
+
+      if (method === 'DELETE') {
+        await deleteLinkedSupabaseUser({
+          config: toBridgeConfig(env),
+          amygdalaUserId: claims.sub,
+        });
+        return jsonResponse(
+          upstream.data ?? { ok: true },
+          200,
+          { 'set-cookie': buildClearRefreshCookieHeader(https) },
+        );
+      }
+
+      return jsonResponse(upstream.data ?? {}, 200);
+    }
+
+    // 12. Supabase RLS Session Bridge (preserves existing user books securely)
+    if (subPath === '/supabase-session' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const currentSupabaseUserId =
+        typeof body.currentSupabaseUserId === 'string' ? body.currentSupabaseUserId.trim() : null;
+
+      const meRes = await fetchMeUpstream(fetchImpl, baseUrl, apiKey, bearerToken);
+      if (!meRes.ok || !meRes.user) {
+        return jsonResponse(
+          { error: meRes.error ?? 'Could not verify Amygdala user profile.' },
+          meRes.status || 401,
+        );
+      }
+
+      const result = await bridgeAmygdalaToSupabase({
+        config: toBridgeConfig(env),
+        amygdalaUserId: meRes.user.id,
+        email: meRes.user.email,
+        name: meRes.user.name ?? undefined,
+        emailVerified: Boolean(meRes.user.email_verified),
+        currentSupabaseUserId,
+      });
+
+      return jsonResponse(result, 200);
+    }
+
+    // 13. One-time verification linking an unverified email/password signup to pre-existing Dogear books
+    if (subPath === '/link-legacy' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const legacyPassword = typeof body.password === 'string' ? body.password : '';
+      if (!legacyPassword) {
+        return jsonResponse({ error: 'Please enter your previous Dogear password.' }, 400);
+      }
+
+      const meRes = await fetchMeUpstream(fetchImpl, baseUrl, apiKey, bearerToken);
+      if (!meRes.ok || !meRes.user) {
+        return jsonResponse(
+          { error: meRes.error ?? 'Could not verify Amygdala user profile.' },
+          meRes.status || 401,
+        );
+      }
+
+      const session = await linkLegacySupabaseAccount({
+        config: toBridgeConfig(env),
+        amygdalaUserId: meRes.user.id,
+        amygdalaEmail: meRes.user.email,
+        legacyPassword,
+      });
+
+      return jsonResponse(
+        {
+          status: 'linked',
+          supabaseUserId: session.user_id,
+          session,
+        },
+        200,
+      );
+    }
+
+    return jsonResponse({ error: `Not found: ${method} /api/auth${subPath}` }, 404);
+  } catch (err: unknown) {
+    if (err instanceof BridgeHttpError) {
+      return jsonResponse({ error: err.message, code: err.code }, err.status);
+    }
+    return jsonResponse(
+      { error: err instanceof Error ? err.message : 'Internal authentication proxy error.' },
+      500,
+    );
+  }
+}
