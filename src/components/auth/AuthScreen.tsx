@@ -8,6 +8,7 @@ import {
   Highlighter,
   KeyRound,
   Loader2,
+  Mail,
   ShieldCheck,
 } from 'lucide-react';
 import type { MfaChallengeState } from '../../hooks/useAuth';
@@ -16,6 +17,9 @@ import { ThemeToggle } from '../layout/ThemeToggle';
 import { TurnstileWidget } from './TurnstileWidget';
 
 type AuthViewMode = 'signin' | 'signup' | 'forgot' | 'reset';
+
+const REPO_URL = 'https://github.com/YaswanthKumarMallela01/Dogear';
+const CONTACT_EMAIL = 'amygdala.auth@gmail.com';
 
 interface AuthScreenProps {
   error: string | null;
@@ -95,6 +99,12 @@ export function AuthScreen({
     event.preventDefault();
     setLocalError(null);
 
+    const trimmedName = name.trim();
+    if (mode === 'signup' && !trimmedName) {
+      setLocalError('Please enter your name.');
+      return;
+    }
+
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
       setLocalError('Please enter a valid email address.');
@@ -124,7 +134,7 @@ export function AuthScreen({
         ok = await onSignUp(
           trimmedEmail,
           password,
-          name.trim() || undefined,
+          trimmedName,
           turnstileToken || undefined,
         );
       }
@@ -205,100 +215,96 @@ export function AuthScreen({
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] px-4 py-10 text-[var(--text-primary)]">
-      <div className="grid w-full max-w-5xl grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
-        {/* Editorial Bookroom Showcase Panel (matching Dogear's calm reading palette) */}
-        <aside className="relative hidden overflow-hidden rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-9 shadow-sm lg:col-span-6 lg:flex lg:flex-col lg:justify-between">
-          {/* Dogear folded page-corner motif */}
+    <div className="flex min-h-dvh flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-3 text-[var(--text-primary)] lg:h-dvh lg:overflow-hidden">
+      <div className="grid w-full max-w-5xl grid-cols-1 items-center gap-6 lg:grid-cols-12">
+        {/* Editorial Bookroom Showcase Panel */}
+        <aside className="relative hidden overflow-hidden rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-7 shadow-sm lg:col-span-6 lg:flex lg:flex-col lg:justify-between">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 right-0 h-16 w-16 border-b border-l border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-xs"
+            className="pointer-events-none absolute top-0 right-0 h-12 w-12 border-b border-l border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-xs"
             style={{ clipPath: 'polygon(0 0, 100% 100%, 0 100%)' }}
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 right-0 h-16 w-16 bg-[var(--bg-canvas)]"
+            className="pointer-events-none absolute top-0 right-0 h-12 w-12 bg-[var(--bg-canvas)]"
             style={{ clipPath: 'polygon(0 0, 100% 0, 100% 100%)' }}
           />
 
           <div>
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
-                <BookOpen className="h-5 w-5" aria-hidden="true" />
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+                <BookOpen className="h-4.5 w-4.5" aria-hidden="true" />
               </div>
               <div>
-                <span className="text-xl font-semibold tracking-tight">Dogear</span>
-                <p className="text-xs text-[var(--text-secondary)]">Personal PDF Bookshelf</p>
+                <span className="text-lg font-semibold tracking-tight">Dogear</span>
+                <p className="text-[11px] text-[var(--text-secondary)]">Personal PDF Bookshelf</p>
               </div>
             </div>
 
-            <h2 className="mt-8 font-serif text-3xl leading-snug font-medium tracking-tight text-[var(--text-primary)]">
+            <h2 className="mt-5 font-serif text-2xl leading-snug font-medium tracking-tight text-[var(--text-primary)]">
               Turn every PDF into a calm, page-turning book.
             </h2>
-            <p className="mt-3 text-sm leading-relaxed text-[var(--text-secondary)]">
-              Read without distractions in Day, Sepia, or Night mode. Every highlight, note,
-              bookmark, and reading streak stays synced to your private library.
+            <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+              Read without distractions in Day, Sepia, or Night mode. Every highlight, definition,
+              note, bookmark, and reading streak stays synced to your private library.
             </p>
           </div>
 
-          {/* Crisp CSS two-page book illustration matching reader aesthetics */}
           <div
             aria-hidden="true"
-            className="my-7 grid grid-cols-2 overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--page-paper)] shadow-xs"
+            className="my-5 grid grid-cols-2 overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--page-paper)] shadow-xs"
           >
-            <div className="border-r border-[var(--border-subtle)] p-5">
-              <div className="mb-3 h-2 w-16 rounded-full bg-[var(--accent-soft)]" />
-              <div className="space-y-2">
+            <div className="border-r border-[var(--border-subtle)] p-4">
+              <div className="mb-2.5 h-1.5 w-14 rounded-full bg-[var(--accent-soft)]" />
+              <div className="space-y-1.5">
                 <div className="h-1.5 w-full rounded-full bg-[var(--border-subtle)]" />
                 <div className="h-1.5 w-11/12 rounded-full bg-[var(--border-subtle)]" />
                 <div className="h-1.5 w-4/5 rounded-full bg-[var(--accent-primary)]/35" />
                 <div className="h-1.5 w-full rounded-full bg-[var(--border-subtle)]" />
-                <div className="h-1.5 w-5/6 rounded-full bg-[var(--border-subtle)]" />
               </div>
-              <p className="mt-5 text-[10px] font-medium text-[var(--text-secondary)]">Page 42</p>
+              <p className="mt-3 text-[10px] font-medium text-[var(--text-secondary)]">Page 42</p>
             </div>
-            <div className="relative p-5">
-              <div className="absolute top-0 right-4 h-7 w-2.5 rounded-b-sm bg-[var(--accent-primary)]" />
-              <div className="space-y-2 pt-4">
+            <div className="relative p-4">
+              <div className="absolute top-0 right-4 h-6 w-2 rounded-b-sm bg-[var(--accent-primary)]" />
+              <div className="space-y-1.5 pt-3">
                 <div className="h-1.5 w-full rounded-full bg-[var(--border-subtle)]" />
                 <div className="h-1.5 w-10/12 rounded-full bg-[var(--border-subtle)]" />
-                <div className="h-1.5 w-full rounded-full bg-[var(--border-subtle)]" />
                 <div className="h-1.5 w-3/4 rounded-full bg-[var(--border-subtle)]" />
               </div>
-              <p className="mt-6 text-right text-[10px] font-medium text-[var(--text-secondary)]">
+              <p className="mt-4 text-right text-[10px] font-medium text-[var(--text-secondary)]">
                 Page 43
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 text-xs text-[var(--text-secondary)]">
-            <div className="flex items-center gap-2.5 rounded-xl bg-[var(--bg-elevated)] px-3.5 py-2.5">
-              <BookOpen className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" aria-hidden="true" />
-              <span>Realistic spread, zoom lens, OCR search & read-aloud</span>
+          <div className="grid grid-cols-1 gap-2 text-xs text-[var(--text-secondary)]">
+            <div className="flex items-center gap-2 rounded-xl bg-[var(--bg-elevated)] px-3 py-2">
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" aria-hidden="true" />
+              <span>Realistic spread, zoom lens, OCR search &amp; read-aloud</span>
             </div>
-            <div className="flex items-center gap-2.5 rounded-xl bg-[var(--bg-elevated)] px-3.5 py-2.5">
+            <div className="flex items-center gap-2 rounded-xl bg-[var(--bg-elevated)] px-3 py-2">
               <Highlighter
-                className="h-4 w-4 shrink-0 text-[var(--accent-primary)]"
+                className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]"
                 aria-hidden="true"
               />
-              <span>Zoom-safe highlights, margin notes & Markdown export</span>
+              <span>Highlights, word definitions, notes &amp; Markdown export</span>
             </div>
-            <div className="flex items-center gap-2.5 rounded-xl bg-[var(--bg-elevated)] px-3.5 py-2.5">
-              <Flame className="h-4 w-4 shrink-0 text-[var(--accent-primary)]" aria-hidden="true" />
-              <span>Daily reading goals, 30-day chart & offline device cache</span>
+            <div className="flex items-center gap-2 rounded-xl bg-[var(--bg-elevated)] px-3 py-2">
+              <Flame className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" aria-hidden="true" />
+              <span>Daily reading goals, 30-day chart &amp; offline device cache</span>
             </div>
           </div>
         </aside>
 
-        {/* Right Authentication Card */}
+        {/* Right Authentication Card (compact vertical rhythm so signup + Turnstile fits in frame) */}
         <div className="mx-auto flex w-full max-w-md flex-col justify-center lg:col-span-6">
-          <div className="rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-7 shadow-sm sm:p-8">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] lg:hidden">
+          <div className="rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-sm sm:p-6">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)] lg:hidden">
                   <BookOpen className="h-4 w-4" aria-hidden="true" />
                 </div>
-                <span className="text-lg font-semibold tracking-tight lg:hidden">Dogear</span>
+                <span className="text-base font-semibold tracking-tight lg:hidden">Dogear</span>
                 <span className="hidden items-center gap-1.5 rounded-full bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] lg:inline-flex">
                   <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
                   <span>Amygdala Auth</span>
@@ -308,14 +314,14 @@ export function AuthScreen({
             </div>
 
             {mfaChallenge ? (
-              <div className="mt-6">
-                <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
-                  <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+              <div className="mt-4">
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+                  <ShieldCheck className="h-4.5 w-4.5" aria-hidden="true" />
                 </div>
-                <h1 className="mt-4 text-2xl font-semibold tracking-tight">
+                <h1 className="mt-3 text-xl font-semibold tracking-tight">
                   Two-factor verification
                 </h1>
-                <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
                   Enter the 6-digit code from your authenticator app for{' '}
                   <span className="font-medium text-[var(--text-primary)]">
                     {mfaChallenge.email}
@@ -323,9 +329,9 @@ export function AuthScreen({
                   .
                 </p>
 
-                <form onSubmit={handleMfaSubmit} className="mt-6 space-y-4" noValidate>
+                <form onSubmit={handleMfaSubmit} className="mt-4 space-y-3" noValidate>
                   <div>
-                    <label htmlFor="auth-mfa-code" className="block text-sm font-medium">
+                    <label htmlFor="auth-mfa-code" className="block text-xs font-medium">
                       6-digit verification code
                     </label>
                     <input
@@ -337,14 +343,14 @@ export function AuthScreen({
                       value={mfaCode}
                       onChange={(e) => setMfaCode(e.target.value.replace(/[^\d]/g, ''))}
                       placeholder="123456"
-                      className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5 text-center font-mono text-lg tracking-[0.35em] text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                      className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-center font-mono text-lg tracking-[0.35em] text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
                     />
                   </div>
 
                   {displayedError && (
                     <div
                       role="alert"
-                      className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger-text)]"
+                      className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-text)]"
                     >
                       {displayedError}
                     </div>
@@ -353,10 +359,10 @@ export function AuthScreen({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-medium text-white transition hover:opacity-95 disabled:opacity-60"
+                    className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white transition hover:opacity-95 disabled:opacity-60"
                   >
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                    <span>Verify & sign in</span>
+                    <span>Verify &amp; sign in</span>
                   </button>
 
                   <button
@@ -366,7 +372,7 @@ export function AuthScreen({
                       setLocalError(null);
                       onCancelMfa?.();
                     }}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Back to sign in</span>
@@ -374,15 +380,16 @@ export function AuthScreen({
                 </form>
               </div>
             ) : mode === 'forgot' ? (
-              <div className="mt-6">
-                <h1 className="text-2xl font-semibold tracking-tight">Reset your password</h1>
-                <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-                  Enter your email address and we will send a password reset link.
+              <div className="mt-4">
+                <h1 className="text-xl font-semibold tracking-tight">Reset your password</h1>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  Enter your email to request a reset link. Free-tier auth hosting can take up to
+                  30s to wake up.
                 </p>
 
-                <form onSubmit={handleForgotSubmit} className="mt-6 space-y-4" noValidate>
+                <form onSubmit={handleForgotSubmit} className="mt-4 space-y-3" noValidate>
                   <div>
-                    <label htmlFor="auth-forgot-email" className="block text-sm font-medium">
+                    <label htmlFor="auth-forgot-email" className="block text-xs font-medium">
                       Email
                     </label>
                     <input
@@ -393,14 +400,14 @@ export function AuthScreen({
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="reader@example.com"
-                      className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                      className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
                     />
                   </div>
 
                   {displayedError && (
                     <div
                       role="alert"
-                      className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger-text)]"
+                      className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-text)]"
                     >
                       {displayedError}
                     </div>
@@ -409,7 +416,7 @@ export function AuthScreen({
                   {notice && (
                     <div
                       role="status"
-                      className="rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] px-3.5 py-2.5 text-sm text-[var(--success-text)]"
+                      className="rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-xs text-[var(--success-text)]"
                     >
                       {notice}
                     </div>
@@ -418,13 +425,13 @@ export function AuthScreen({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-medium text-white transition hover:opacity-95 disabled:opacity-60"
+                    className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white transition hover:opacity-95 disabled:opacity-60"
                   >
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                     <span>Send reset instructions</span>
                   </button>
 
-                  <div className="flex items-center justify-between pt-1 text-xs">
+                  <div className="flex items-center justify-between pt-0.5 text-xs">
                     <button
                       type="button"
                       onClick={() => switchMode('signin')}
@@ -444,18 +451,18 @@ export function AuthScreen({
                 </form>
               </div>
             ) : mode === 'reset' ? (
-              <div className="mt-6">
-                <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
-                  <KeyRound className="h-5 w-5" aria-hidden="true" />
+              <div className="mt-4">
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+                  <KeyRound className="h-4.5 w-4.5" aria-hidden="true" />
                 </div>
-                <h1 className="mt-4 text-2xl font-semibold tracking-tight">Choose a new password</h1>
-                <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
-                  Enter the token from your reset email and pick a password of at least 8 characters.
+                <h1 className="mt-3 text-xl font-semibold tracking-tight">Choose a new password</h1>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  Paste your reset token and choose a password of at least 8 characters.
                 </p>
 
-                <form onSubmit={handleResetSubmit} className="mt-6 space-y-4" noValidate>
+                <form onSubmit={handleResetSubmit} className="mt-3.5 space-y-2.5" noValidate>
                   <div>
-                    <label htmlFor="auth-reset-token" className="block text-sm font-medium">
+                    <label htmlFor="auth-reset-token" className="block text-xs font-medium">
                       Reset token
                     </label>
                     <input
@@ -465,12 +472,12 @@ export function AuthScreen({
                       value={resetToken}
                       onChange={(e) => setResetToken(e.target.value)}
                       placeholder="Paste reset token"
-                      className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                      className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 font-mono text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor="auth-new-password" className="block text-sm font-medium">
+                    <label htmlFor="auth-new-password" className="block text-xs font-medium">
                       New password
                     </label>
                     <input
@@ -482,12 +489,12 @@ export function AuthScreen({
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="At least 8 characters"
-                      className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                      className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
                     />
                   </div>
 
                   <div>
-                    <label htmlFor="auth-confirm-password" className="block text-sm font-medium">
+                    <label htmlFor="auth-confirm-password" className="block text-xs font-medium">
                       Confirm password
                     </label>
                     <input
@@ -499,14 +506,14 @@ export function AuthScreen({
                       value={confirmNewPassword}
                       onChange={(e) => setConfirmNewPassword(e.target.value)}
                       placeholder="Re-enter new password"
-                      className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                      className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
                     />
                   </div>
 
                   {displayedError && (
                     <div
                       role="alert"
-                      className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger-text)]"
+                      className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-text)]"
                     >
                       {displayedError}
                     </div>
@@ -515,7 +522,7 @@ export function AuthScreen({
                   {notice && (
                     <div
                       role="status"
-                      className="rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] px-3.5 py-2.5 text-sm text-[var(--success-text)]"
+                      className="rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-xs text-[var(--success-text)]"
                     >
                       {notice}
                     </div>
@@ -524,7 +531,7 @@ export function AuthScreen({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-medium text-white transition hover:opacity-95 disabled:opacity-60"
+                    className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white transition hover:opacity-95 disabled:opacity-60"
                   >
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                     <span>Update password</span>
@@ -533,7 +540,7 @@ export function AuthScreen({
                   <button
                     type="button"
                     onClick={() => switchMode('signin')}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Back to sign in</span>
@@ -542,17 +549,17 @@ export function AuthScreen({
               </div>
             ) : (
               <>
-                <h1 className="mt-6 text-2xl font-semibold tracking-tight">
+                <h1 className="mt-3 text-xl font-semibold tracking-tight">
                   {mode === 'signin' ? 'Welcome back' : 'Create your reading room'}
                 </h1>
-                <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
                   {mode === 'signin'
-                    ? 'Sign in to access your private PDF bookshelf and reading progress.'
+                    ? 'Sign in to access your private PDF bookshelf.'
                     : 'Start a calm personal library for your PDF books.'}
                 </p>
 
                 <div
-                  className="mt-6 grid grid-cols-2 rounded-xl bg-[var(--bg-elevated)] p-1 text-sm font-medium"
+                  className="mt-3 grid grid-cols-2 rounded-xl bg-[var(--bg-elevated)] p-1 text-xs font-medium"
                   role="tablist"
                   aria-label="Authentication mode"
                 >
@@ -585,14 +592,14 @@ export function AuthScreen({
                 </div>
 
                 {onOAuth && (
-                  <div className="mt-5 space-y-2.5">
-                    <div className="grid grid-cols-2 gap-2.5">
+                  <div className="mt-3 space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => onOAuth('google')}
-                        className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--bg-elevated)]"
+                        className="flex h-9 items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--bg-elevated)]"
                       >
-                        <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+                        <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" aria-hidden="true">
                           <path
                             fill="#4285F4"
                             d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97Z"
@@ -616,10 +623,10 @@ export function AuthScreen({
                       <button
                         type="button"
                         onClick={() => onOAuth('github')}
-                        className="flex items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--bg-elevated)]"
+                        className="flex h-9 items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--accent-primary)] hover:bg-[var(--bg-elevated)]"
                       >
                         <svg
-                          className="h-4 w-4 fill-current"
+                          className="h-3.5 w-3.5 fill-current"
                           viewBox="0 0 24 24"
                           aria-hidden="true"
                         >
@@ -629,9 +636,9 @@ export function AuthScreen({
                       </button>
                     </div>
 
-                    <div className="relative flex items-center py-1">
+                    <div className="relative flex items-center">
                       <div className="flex-grow border-t border-[var(--border-subtle)]" />
-                      <span className="mx-3 shrink-0 text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
+                      <span className="mx-2.5 shrink-0 text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
                         or continue with email
                       </span>
                       <div className="flex-grow border-t border-[var(--border-subtle)]" />
@@ -639,26 +646,27 @@ export function AuthScreen({
                   </div>
                 )}
 
-                <form onSubmit={handleCredentialsSubmit} className="mt-4 space-y-4" noValidate>
+                <form onSubmit={handleCredentialsSubmit} className="mt-2.5 space-y-2.5" noValidate>
                   {mode === 'signup' && (
                     <div>
-                      <label htmlFor="auth-name" className="block text-sm font-medium">
-                        Name <span className="text-xs font-normal text-[var(--text-secondary)]">(optional)</span>
+                      <label htmlFor="auth-name" className="block text-xs font-medium">
+                        Name
                       </label>
                       <input
                         id="auth-name"
                         type="text"
                         autoComplete="name"
+                        required
                         value={name}
                         onChange={(e) => setName(e.target.value)}
-                        placeholder="Your name"
-                        className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                        placeholder="Your full name"
+                        className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
                       />
                     </div>
                   )}
 
                   <div>
-                    <label htmlFor="auth-email" className="block text-sm font-medium">
+                    <label htmlFor="auth-email" className="block text-xs font-medium">
                       Email
                     </label>
                     <input
@@ -669,26 +677,26 @@ export function AuthScreen({
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="reader@example.com"
-                      className="mt-1.5 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                      className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
                     />
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="auth-password" className="block text-sm font-medium">
+                      <label htmlFor="auth-password" className="block text-xs font-medium">
                         Password
                       </label>
                       {mode === 'signin' && onRequestPasswordReset && (
                         <button
                           type="button"
                           onClick={() => switchMode('forgot')}
-                          className="text-xs font-medium text-[var(--accent-primary)] hover:underline"
+                          className="text-[11px] font-medium text-[var(--accent-primary)] hover:underline"
                         >
                           Forgot password?
                         </button>
                       )}
                     </div>
-                    <div className="relative mt-1.5">
+                    <div className="relative mt-1">
                       <input
                         id="auth-password"
                         type={showPassword ? 'text' : 'password'}
@@ -698,13 +706,13 @@ export function AuthScreen({
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="At least 8 characters"
-                        className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-2.5 pr-10 pl-3.5 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                        className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-1.5 pr-9 pl-3 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((v) => !v)}
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute inset-y-0 right-0 flex items-center pr-3 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        className="absolute inset-y-0 right-0 flex items-center pr-2.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       >
                         {showPassword ? (
                           <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -727,7 +735,7 @@ export function AuthScreen({
                   {displayedError && (
                     <div
                       role="alert"
-                      className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger-text)]"
+                      className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-1.5 text-xs text-[var(--danger-text)]"
                     >
                       {displayedError}
                     </div>
@@ -736,7 +744,7 @@ export function AuthScreen({
                   {notice && (
                     <div
                       role="status"
-                      className="rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] px-3.5 py-2.5 text-sm text-[var(--success-text)]"
+                      className="rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-1.5 text-xs text-[var(--success-text)]"
                     >
                       {notice}
                     </div>
@@ -745,7 +753,7 @@ export function AuthScreen({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition hover:opacity-95 disabled:opacity-60"
+                    className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white shadow-xs transition hover:opacity-95 disabled:opacity-60"
                   >
                     {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                     <span>{mode === 'signin' ? 'Sign in' : 'Create account'}</span>
@@ -753,6 +761,30 @@ export function AuthScreen({
                 </form>
               </>
             )}
+
+            <footer className="mt-3.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-[var(--border-subtle)] pt-3 text-[11px] text-[var(--text-secondary)]">
+              <a
+                href={REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 transition hover:text-[var(--accent-primary)]"
+              >
+                <svg className="h-3.5 w-3.5 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55v-1.93c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.07.78 2.15v3.19c0 .31.21.66.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+                </svg>
+                <span>Open source</span>
+              </a>
+              <span aria-hidden="true" className="text-[var(--border-subtle)]">
+                •
+              </span>
+              <a
+                href={`mailto:${CONTACT_EMAIL}`}
+                className="inline-flex items-center gap-1 transition hover:text-[var(--accent-primary)]"
+              >
+                <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{CONTACT_EMAIL}</span>
+              </a>
+            </footer>
           </div>
         </div>
       </div>

@@ -35,7 +35,7 @@ describe('AuthScreen', () => {
     expect(onSignIn).toHaveBeenCalledWith('reader@example.com', 'secret123', undefined);
   });
 
-  it('switches to sign-up mode with optional name and enforces Turnstile when configured', async () => {
+  it('requires Name on sign-up and enforces Turnstile when configured', async () => {
     const user = userEvent.setup();
     const onSignUp = vi.fn().mockResolvedValue(true);
 
@@ -51,13 +51,27 @@ describe('AuthScreen', () => {
     );
 
     await user.click(screen.getByRole('tab', { name: 'Create account' }));
-    await user.type(screen.getByLabelText(/Name/i), 'Yashwanth');
     await user.type(screen.getByLabelText('Email'), 'new@example.com');
     await user.type(screen.getByLabelText('Password'), 'secret123');
     await user.click(screen.getByRole('button', { name: 'Create account' }));
 
+    expect(screen.getByRole('alert')).toHaveTextContent(/enter your name/i);
+    expect(onSignUp).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText('Name'), 'Yashwanth');
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+
     expect(screen.getByRole('alert')).toHaveTextContent(/security check/i);
     expect(onSignUp).not.toHaveBeenCalled();
+
+    expect(screen.getByRole('link', { name: /Open source/i })).toHaveAttribute(
+      'href',
+      'https://github.com/YaswanthKumarMallela01/Dogear',
+    );
+    expect(screen.getByRole('link', { name: /amygdala\.auth@gmail\.com/i })).toHaveAttribute(
+      'href',
+      'mailto:amygdala.auth@gmail.com',
+    );
   });
 
   it('triggers Google and GitHub OAuth callbacks cleanly', async () => {

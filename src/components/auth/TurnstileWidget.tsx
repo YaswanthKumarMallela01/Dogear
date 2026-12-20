@@ -7,9 +7,10 @@ interface TurnstileApi {
     options: {
       sitekey: string;
       theme?: 'light' | 'dark' | 'auto';
+      size?: 'normal' | 'compact' | 'flexible';
       callback?: (token: string) => void;
       'expired-callback'?: () => void;
-      'error-callback'?: () => void;
+      'error-callback'?: (errorCode?: string) => void;
     },
   ) => string;
   reset: (widgetId?: string) => void;
@@ -93,6 +94,7 @@ export function TurnstileWidget({
   const widgetIdRef = useRef<string | null>(null);
   const onTokenChangeRef = useRef(onTokenChange);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
 
   useEffect(() => {
     onTokenChangeRef.current = onTokenChange;
@@ -110,6 +112,7 @@ export function TurnstileWidget({
       }
 
       setLoadFailed(false);
+      setErrorCode(null);
       if (widgetIdRef.current) {
         try {
           api.remove(widgetIdRef.current);
@@ -123,12 +126,14 @@ export function TurnstileWidget({
         sitekey: siteKey,
         theme: theme === 'night' ? 'dark' : 'light',
         callback: (token: string) => {
+          setErrorCode(null);
           onTokenChangeRef.current(token);
         },
         'expired-callback': () => {
           onTokenChangeRef.current('');
         },
-        'error-callback': () => {
+        'error-callback': (code?: string) => {
+          setErrorCode(code ?? 'network');
           onTokenChangeRef.current('');
         },
       });
@@ -164,14 +169,21 @@ export function TurnstileWidget({
   }
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1">
       <div
         ref={containerRef}
-        className="flex min-h-[65px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1.5"
+        className="flex min-h-[58px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1"
       />
       {loadFailed && (
-        <p className="text-xs text-[var(--warn-text)]">
-          Security check could not load. Check if a script blocker is active on Cloudflare Turnstile.
+        <p className="text-[11px] leading-snug text-[var(--warn-text)]">
+          Security check could not load. Disable script blockers or check Cloudflare Turnstile.
+        </p>
+      )}
+      {errorCode && (
+        <p className="text-[11px] leading-snug text-[var(--warn-text)]">
+          {errorCode === '110200'
+            ? 'This domain is not authorized in Cloudflare Turnstile Hostname Management.'
+            : `Turnstile failed (${errorCode}). Allow challenges.cloudflare.com and verify widget hostnames.`}
         </p>
       )}
     </div>

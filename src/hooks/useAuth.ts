@@ -393,9 +393,10 @@ export function useAuth(): AuthState {
     setError(null);
     setNotice(null);
     try {
-      await requestAmygdalaPasswordReset(email.trim());
+      const res = await requestAmygdalaPasswordReset(email.trim());
       setNotice(
-        'If an account matches that email, a password reset link or token has been sent.',
+        res.message ??
+          'If an email/password account matches, check your inbox and spam folder. (Google sign-in accounts do not use a reset email.)',
       );
       return true;
     } catch (err: unknown) {

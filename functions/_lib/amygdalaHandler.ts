@@ -118,17 +118,29 @@ async function callUpstreamJson(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,
+  timeoutMs: number = 25_000,
 ): Promise<{ status: number; ok: boolean; data: Record<string, unknown> | null }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(url, init);
+    const res = await fetchImpl(url, { ...init, signal: controller.signal });
     const data = await parseJsonSafe<Record<string, unknown>>(res);
     return { status: res.status, ok: res.ok, data };
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new BridgeHttpError(
+        503,
+        'UPSTREAM_TIMEOUT',
+        'Authentication server timed out (it may be waking up on Render or email delivery stalled). Please try again shortly.',
+      );
+    }
     throw new BridgeHttpError(
       503,
       'UPSTREAM_UNAVAILABLE',
       'Authentication service is currently unreachable or waking up. Please try again in a few seconds.',
     );
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -445,14 +457,19 @@ export async function handleAuthRequest(
     // 8. Forgot & Reset Password
     if (subPath === '/forgot-password' && method === 'POST') {
       const body = await parseBodyJson(request);
-      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/forgot-password`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': apiKey,
+      const upstream = await callUpstreamJson(
+        fetchImpl,
+        `${baseUrl}/v1/auth/forgot-password`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-api-key': apiKey,
+          },
+          body: JSON.stringify(body),
         },
-        body: JSON.stringify(body),
-      });
+        20_000,
+      );
 
       if (!upstream.ok) {
         return jsonResponse(

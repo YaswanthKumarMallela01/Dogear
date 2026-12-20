@@ -364,8 +364,9 @@ export async function logoutFromAmygdala(): Promise<void> {
   }
 }
 
-export async function requestAmygdalaPasswordReset(email: string): Promise<void> {
-  await publicAuthPost('/api/auth/forgot-password', { email });
+export async function requestAmygdalaPasswordReset(email: string): Promise<{ message?: string }> {
+  const res = await publicAuthPost<{ message?: string }>('/api/auth/forgot-password', { email });
+  return typeof res.message === 'string' && res.message.trim() ? { message: res.message.trim() } : {};
 }
 
 export async function resetAmygdalaPassword(token: string, newPassword: string): Promise<void> {
