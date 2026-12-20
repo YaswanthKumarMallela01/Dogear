@@ -1,0 +1,425 @@
+export interface AmygdalaUser {
+  id: string;
+  email: string;
+  name?: string | null;
+  email_verified: boolean;
+  mfa_enabled: boolean;
+  created_at?: string;
+}
+
+export interface AmygdalaConfig {
+  turnstileSiteKey: string | null;
+  appName: string;
+}
+
+export type LoginResponse =
+  | {
+      mfaRequired: true;
+      mfaToken: string;
+    }
+  | {
+      mfaRequired?: false;
+      accessToken: string;
+      user: AmygdalaUser;
+    };
+
+export interface AuthSessionResult {
+  accessToken: string;
+  user: AmygdalaUser;
+}
+
+export interface MfaEnrollResult {
+  qrCode: string;
+  secret: string;
+}
+
+export interface SupabaseMintedSession {
+  access_token: string;
+  refresh_token: string;
+  user_id: string;
+  email: string;
+}
+
+export type SupabaseBridgeResult =
+  | {
+      status: 'linked';
+      alreadySynced?: boolean;
+      supabaseUserId: string;
+      session?: SupabaseMintedSession;
+    }
+  | {
+      status: 'needs_legacy_verification';
+      email: string;
+    };
+
+export class AmygdalaHttpError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = 'AmygdalaHttpError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+let memoryAccessToken: string | null = null;
+let inFlightRefresh: Promise<string | null> | null = null;
+let sessionExpiredHandler: (() => void) | null = null;
+
+export function setMemoryAccessToken(token: string | null): void {
+  memoryAccessToken = token?.trim() || null;
+}
+
+export function getMemoryAccessToken(): string | null {
+  return memoryAccessToken;
+}
+
+export function setOnSessionExpired(handler: (() => void) | null): void {
+  sessionExpiredHandler = handler;
+}
+
+function mapFriendlyHttpError(status: number, rawMessage?: string): string {
+  const clean = rawMessage?.trim();
+  if (clean && status !== 503 && status !== 429) {
+    return clean;
+  }
+  switch (status) {
+    case 400:
+      return clean || 'Please check your details and try again.';
+    case 401:
+      return clean || 'Invalid email, password, or expired verification code.';
+    case 403:
+      return clean || 'Access denied or security verification required.';
+    case 409:
+      return clean || 'An account with this email already exists.';
+    case 429:
+      return clean || 'Too many attempts in a short window. Please wait a minute and try again.';
+    case 503:
+      return clean || 'Authentication service is waking up or temporarily unavailable. Please retry in a few seconds.';
+    default:
+      return clean || 'Unable to reach authentication service.';
+  }
+}
+
+async function parseJsonPayload(response: Response): Promise<Record<string, unknown>> {
+  try {
+    const data = await response.json();
+    return typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function singleFlightRefresh(): Promise<string | null> {
+  if (inFlightRefresh) {
+    return inFlightRefresh;
+  }
+
+  inFlightRefresh = (async () => {
+    try {
+      const response = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+
+      if (!response.ok) {
+        setMemoryAccessToken(null);
+        return null;
+      }
+
+      const data = await parseJsonPayload(response);
+      const nextToken = typeof data.accessToken === 'string' ? data.accessToken : null;
+      setMemoryAccessToken(nextToken);
+      return nextToken;
+    } catch {
+      return null;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+
+  return inFlightRefresh;
+}
+
+/**
+ * Single authenticated fetch wrapper attaching the in-memory access token, performing
+ * single-flight silent refresh on 401, retrying concurrent requests once, and triggering
+ * logout cleanup if refresh fails.
+ */
+export async function amygdalaAuthFetch<T = Record<string, unknown>>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const sendWithToken = (token: string | null) => {
+    const headers = new Headers(init.headers);
+    if (token) {
+      headers.set('authorization', `Bearer ${token}`);
+    }
+    if (init.body && !headers.has('content-type')) {
+      headers.set('content-type', 'application/json');
+    }
+    return fetch(path, {
+      ...init,
+      credentials: 'include',
+      headers,
+    });
+  };
+
+  let token = memoryAccessToken;
+  if (!token) {
+    token = await singleFlightRefresh();
+  }
+
+  let response: Response;
+  try {
+    response = await sendWithToken(token);
+  } catch {
+    throw new AmygdalaHttpError(
+      503,
+      'Network error contacting Dogear auth server. Check your connection and retry.',
+      'NETWORK_ERROR',
+    );
+  }
+
+  if (response.status === 401) {
+    const refreshedToken = await singleFlightRefresh();
+    if (!refreshedToken) {
+      setMemoryAccessToken(null);
+      sessionExpiredHandler?.();
+      const errBody = await parseJsonPayload(response);
+      throw new AmygdalaHttpError(
+        401,
+        mapFriendlyHttpError(401, errBody.error as string | undefined),
+        errBody.code as string | undefined,
+      );
+    }
+    response = await sendWithToken(refreshedToken);
+  }
+
+  const data = await parseJsonPayload(response);
+  if (!response.ok) {
+    throw new AmygdalaHttpError(
+      response.status,
+      mapFriendlyHttpError(response.status, data.error as string | undefined),
+      data.code as string | undefined,
+    );
+  }
+
+  return data as T;
+}
+
+async function publicAuthPost<T>(path: string, payload: Record<string, unknown>): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new AmygdalaHttpError(
+      503,
+      'Authentication server is unreachable or waking up. Please try again in a few seconds.',
+      'NETWORK_ERROR',
+    );
+  }
+
+  const data = await parseJsonPayload(response);
+  if (!response.ok) {
+    throw new AmygdalaHttpError(
+      response.status,
+      mapFriendlyHttpError(response.status, data.error as string | undefined),
+      data.code as string | undefined,
+    );
+  }
+
+  return data as T;
+}
+
+export async function fetchAmygdalaConfig(): Promise<AmygdalaConfig> {
+  const response = await fetch('/api/auth/config', {
+    method: 'GET',
+    credentials: 'include',
+  });
+  const data = await parseJsonPayload(response);
+  if (!response.ok) {
+    throw new AmygdalaHttpError(
+      response.status,
+      mapFriendlyHttpError(response.status, data.error as string | undefined),
+    );
+  }
+  return {
+    turnstileSiteKey:
+      typeof data.turnstileSiteKey === 'string' && data.turnstileSiteKey.trim()
+        ? data.turnstileSiteKey.trim()
+        : null,
+    appName: typeof data.appName === 'string' && data.appName ? data.appName : 'Amygdala',
+  };
+}
+
+export async function signupWithAmygdala(params: {
+  email: string;
+  password: string;
+  name?: string;
+  turnstileToken: string;
+}): Promise<AuthSessionResult> {
+  const res = await publicAuthPost<AuthSessionResult>('/api/auth/signup', params);
+  setMemoryAccessToken(res.accessToken);
+  return res;
+}
+
+export async function loginWithAmygdala(params: {
+  email: string;
+  password: string;
+  turnstileToken?: string;
+}): Promise<LoginResponse> {
+  const res = await publicAuthPost<LoginResponse>('/api/auth/login', params);
+  if (!res.mfaRequired && 'accessToken' in res && res.accessToken) {
+    setMemoryAccessToken(res.accessToken);
+  }
+  return res;
+}
+
+export async function verifyMfaLoginChallenge(params: {
+  mfaToken: string;
+  code: string;
+}): Promise<AuthSessionResult> {
+  const response = await fetch('/api/auth/mfa/verify', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${params.mfaToken}`,
+    },
+    body: JSON.stringify({ code: params.code }),
+  });
+  const data = await parseJsonPayload(response);
+  if (!response.ok || typeof data.accessToken !== 'string') {
+    throw new AmygdalaHttpError(
+      response.status,
+      mapFriendlyHttpError(response.status, data.error as string | undefined),
+    );
+  }
+  setMemoryAccessToken(data.accessToken);
+  return {
+    accessToken: data.accessToken,
+    user: data.user as AmygdalaUser,
+  };
+}
+
+export async function restoreAmygdalaSession(): Promise<AuthSessionResult | null> {
+  try {
+    const response = await fetch('/api/auth/refresh', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    if (!response.ok) {
+      setMemoryAccessToken(null);
+      return null;
+    }
+    const data = await parseJsonPayload(response);
+    if (typeof data.accessToken !== 'string' || !data.user) {
+      setMemoryAccessToken(null);
+      return null;
+    }
+    setMemoryAccessToken(data.accessToken);
+    return {
+      accessToken: data.accessToken,
+      user: data.user as AmygdalaUser,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function storeOAuthCallbackSession(params: {
+  accessToken: string;
+  refreshToken: string | null;
+}): Promise<AuthSessionResult> {
+  const res = await publicAuthPost<AuthSessionResult>('/api/auth/session', {
+    accessToken: params.accessToken,
+    ...(params.refreshToken ? { refreshToken: params.refreshToken } : {}),
+  });
+  setMemoryAccessToken(res.accessToken);
+  return res;
+}
+
+export async function logoutFromAmygdala(): Promise<void> {
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+  } finally {
+    setMemoryAccessToken(null);
+  }
+}
+
+export async function requestAmygdalaPasswordReset(email: string): Promise<void> {
+  await publicAuthPost('/api/auth/forgot-password', { email });
+}
+
+export async function resetAmygdalaPassword(token: string, newPassword: string): Promise<void> {
+  await publicAuthPost('/api/auth/reset-password', { token, newPassword });
+}
+
+export async function fetchAmygdalaProfile(): Promise<AmygdalaUser> {
+  return amygdalaAuthFetch<AmygdalaUser>('/api/auth/me', { method: 'GET' });
+}
+
+export async function updateAmygdalaProfileName(name: string): Promise<AmygdalaUser> {
+  return amygdalaAuthFetch<AmygdalaUser>('/api/auth/me', {
+    method: 'PATCH',
+    body: JSON.stringify({ name }),
+  });
+}
+
+export async function deleteAmygdalaAccount(): Promise<void> {
+  await amygdalaAuthFetch('/api/auth/me', { method: 'DELETE' });
+  setMemoryAccessToken(null);
+}
+
+export async function enrollAmygdalaMfa(): Promise<MfaEnrollResult> {
+  return amygdalaAuthFetch<MfaEnrollResult>('/api/auth/mfa/enroll', { method: 'POST' });
+}
+
+export async function verifyAmygdalaMfaEnrollment(code: string): Promise<void> {
+  await amygdalaAuthFetch('/api/auth/mfa/verify', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
+}
+
+export async function disableAmygdalaMfa(): Promise<void> {
+  await amygdalaAuthFetch('/api/auth/mfa/enroll', { method: 'DELETE' });
+}
+
+export function buildOAuthRedirectUrl(provider: 'google' | 'github'): string {
+  const callbackUri = `${window.location.origin}/`;
+  return `/api/auth/oauth/${provider}?redirect_uri=${encodeURIComponent(callbackUri)}`;
+}
+
+export async function requestSupabaseBridgeSession(
+  currentSupabaseUserId?: string | null,
+): Promise<SupabaseBridgeResult> {
+  return amygdalaAuthFetch<SupabaseBridgeResult>('/api/auth/supabase-session', {
+    method: 'POST',
+    body: JSON.stringify({ currentSupabaseUserId: currentSupabaseUserId ?? null }),
+  });
+}
+
+export async function linkLegacyAccount(password: string): Promise<SupabaseBridgeResult> {
+  return amygdalaAuthFetch<SupabaseBridgeResult>('/api/auth/link-legacy', {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  });
+}

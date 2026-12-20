@@ -1,28 +1,233 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
+import {
+  AmygdalaHttpError,
+  buildOAuthRedirectUrl,
+  deleteAmygdalaAccount,
+  disableAmygdalaMfa,
+  enrollAmygdalaMfa,
+  fetchAmygdalaConfig,
+  fetchAmygdalaProfile,
+  linkLegacyAccount,
+  loginWithAmygdala,
+  logoutFromAmygdala,
+  requestAmygdalaPasswordReset,
+  requestSupabaseBridgeSession,
+  resetAmygdalaPassword,
+  restoreAmygdalaSession,
+  setMemoryAccessToken,
+  setOnSessionExpired,
+  signupWithAmygdala,
+  storeOAuthCallbackSession,
+  updateAmygdalaProfileName,
+  verifyAmygdalaMfaEnrollment,
+  verifyMfaLoginChallenge,
+  type AmygdalaConfig,
+  type AmygdalaUser,
+  type MfaEnrollResult,
+  type SupabaseBridgeResult,
+} from '../lib/amygdalaClient';
 import { getEnvConfig } from '../lib/env';
+import { extractUrlAuthParams, type InitialUrlAuthState } from '../lib/oauthCallback';
 import { clearAllCachedPdfs } from '../lib/pdfCache';
 import { getSupabaseClient } from '../lib/supabase';
+
+export type AuthBridgeStatus =
+  | 'idle'
+  | 'linked'
+  | 'needs_legacy_verification'
+  | 'needs_setup';
+
+export interface MfaChallengeState {
+  mfaToken: string;
+  email: string;
+}
 
 export interface AuthState {
   isConfigured: boolean;
   loading: boolean;
   user: User | null;
   session: Session | null;
+  amygdalaUser: AmygdalaUser | null;
+  authConfig: AmygdalaConfig;
+  loginFailureCount: number;
+  mfaChallenge: MfaChallengeState | null;
+  initialResetToken: string | null;
+  bridgeStatus: AuthBridgeStatus;
+  bridgeEmail: string | null;
+  bridgeErrorCode: string | null;
+  bridgeMessage: string | null;
   error: string | null;
   notice: string | null;
-  signIn: (email: string, password: string) => Promise<boolean>;
-  signUp: (email: string, password: string) => Promise<boolean>;
+  signIn: (email: string, password: string, turnstileToken?: string) => Promise<boolean>;
+  signUp: (
+    email: string,
+    password: string,
+    name?: string,
+    turnstileToken?: string,
+  ) => Promise<boolean>;
+  verifyLoginMfa: (code: string) => Promise<boolean>;
+  cancelMfaChallenge: () => void;
+  startOAuth: (provider: 'google' | 'github') => void;
+  requestPasswordReset: (email: string) => Promise<boolean>;
+  confirmPasswordReset: (token: string, newPassword: string) => Promise<boolean>;
+  verifyLegacyPassword: (password: string) => Promise<boolean>;
+  retryBridge: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
+  updateProfileName: (name: string) => Promise<void>;
+  enrollMfa: () => Promise<MfaEnrollResult>;
+  confirmMfaEnrollment: (code: string) => Promise<void>;
+  disableUserMfa: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   signOut: () => Promise<void>;
   clearMessages: () => void;
+}
+
+const DEFAULT_CONFIG: AmygdalaConfig = {
+  turnstileSiteKey: null,
+  appName: 'Amygdala',
+};
+
+let cachedBootPromise: Promise<{
+  urlParams: InitialUrlAuthState;
+  config: AmygdalaConfig;
+  restored: { accessToken: string; user: AmygdalaUser } | null;
+  oauthError: string | null;
+}> | null = null;
+
+function runBootSequenceOnce() {
+  if (cachedBootPromise) {
+    return cachedBootPromise;
+  }
+
+  cachedBootPromise = (async () => {
+    const urlParams = extractUrlAuthParams();
+    const configPromise = fetchAmygdalaConfig().catch(() => DEFAULT_CONFIG);
+
+    if (urlParams.oauthError) {
+      const config = await configPromise;
+      return {
+        urlParams,
+        config,
+        restored: null,
+        oauthError: urlParams.oauthError,
+      };
+    }
+
+    if (urlParams.oauthAccessToken) {
+      try {
+        const [config, sessionRes] = await Promise.all([
+          configPromise,
+          storeOAuthCallbackSession({
+            accessToken: urlParams.oauthAccessToken,
+            refreshToken: urlParams.oauthRefreshToken,
+          }),
+        ]);
+        return {
+          urlParams,
+          config,
+          restored: sessionRes,
+          oauthError: null,
+        };
+      } catch (err: unknown) {
+        const config = await configPromise;
+        return {
+          urlParams,
+          config,
+          restored: null,
+          oauthError: err instanceof Error ? err.message : 'Unable to complete OAuth sign-in.',
+        };
+      }
+    }
+
+    const [config, restored] = await Promise.all([configPromise, restoreAmygdalaSession()]);
+    return {
+      urlParams,
+      config,
+      restored,
+      oauthError: null,
+    };
+  })();
+
+  return cachedBootPromise;
+}
+
+export function resetAuthBootCacheForTests(): void {
+  cachedBootPromise = null;
 }
 
 export function useAuth(): AuthState {
   const env = getEnvConfig();
   const [loading, setLoading] = useState<boolean>(env.isConfigured);
   const [session, setSession] = useState<Session | null>(null);
+  const [amygdalaUser, setAmygdalaUser] = useState<AmygdalaUser | null>(null);
+  const [authConfig, setAuthConfig] = useState<AmygdalaConfig>(DEFAULT_CONFIG);
+  const [loginFailureCount, setLoginFailureCount] = useState<number>(0);
+  const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeState | null>(null);
+  const [initialResetToken, setInitialResetToken] = useState<string | null>(null);
+
+  const [bridgeStatus, setBridgeStatus] = useState<AuthBridgeStatus>('idle');
+  const [bridgeEmail, setBridgeEmail] = useState<string | null>(null);
+  const [bridgeErrorCode, setBridgeErrorCode] = useState<string | null>(null);
+  const [bridgeMessage, setBridgeMessage] = useState<string | null>(null);
+
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const applyBridgeResult = useCallback(async (result: SupabaseBridgeResult) => {
+    const supabase = getSupabaseClient();
+    if (result.status === 'needs_legacy_verification') {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
+      setSession(null);
+      setBridgeStatus('needs_legacy_verification');
+      setBridgeEmail(result.email);
+      setBridgeErrorCode(null);
+      setBridgeMessage(null);
+      return;
+    }
+
+    if (result.session) {
+      const { data, error: setSessionError } = await supabase.auth.setSession({
+        access_token: result.session.access_token,
+        refresh_token: result.session.refresh_token,
+      });
+      if (setSessionError || !data.session) {
+        throw new Error(setSessionError?.message ?? 'Could not activate library session.');
+      }
+      setSession(data.session);
+    } else {
+      const { data } = await supabase.auth.getSession();
+      setSession(data.session ?? null);
+    }
+
+    setBridgeStatus('linked');
+    setBridgeEmail(null);
+    setBridgeErrorCode(null);
+    setBridgeMessage(null);
+  }, []);
+
+  const syncSupabaseSession = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    const {
+      data: { session: currentSbSession },
+    } = await supabase.auth.getSession();
+
+    try {
+      const result = await requestSupabaseBridgeSession(currentSbSession?.user?.id ?? null);
+      await applyBridgeResult(result);
+    } catch (err: unknown) {
+      if (
+        err instanceof AmygdalaHttpError &&
+        (err.code === 'BRIDGE_NOT_CONFIGURED' || err.code === 'MIGRATION_REQUIRED')
+      ) {
+        setBridgeStatus('needs_setup');
+        setBridgeErrorCode(err.code);
+        setBridgeMessage(err.message);
+        return;
+      }
+      setError(err instanceof Error ? err.message : 'Could not connect your library session.');
+    }
+  }, [applyBridgeResult]);
 
   useEffect(() => {
     if (!env.isConfigured) {
@@ -32,15 +237,37 @@ export function useAuth(): AuthState {
     const supabase = getSupabaseClient();
     let mounted = true;
 
-    supabase.auth
-      .getSession()
-      .then(({ data, error: sessionErr }) => {
+    setOnSessionExpired(() => {
+      if (!mounted) return;
+      setAmygdalaUser(null);
+      setSession(null);
+      setBridgeStatus('idle');
+      setError('Your authentication session expired. Please sign in again.');
+    });
+
+    runBootSequenceOnce()
+      .then(async (boot) => {
         if (!mounted) return;
-        if (sessionErr) {
-          setError(sessionErr.message);
+        setAuthConfig(boot.config);
+        if (boot.urlParams.resetToken) {
+          setInitialResetToken(boot.urlParams.resetToken);
         }
-        setSession(data.session ?? null);
-        setLoading(false);
+        if (boot.oauthError) {
+          setError(boot.oauthError);
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
+          setLoading(false);
+          return;
+        }
+        if (boot.restored) {
+          setAmygdalaUser(boot.restored.user);
+          await syncSupabaseSession();
+        } else {
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
+          setSession(null);
+        }
+        if (mounted) {
+          setLoading(false);
+        }
       })
       .catch((err: unknown) => {
         if (!mounted) return;
@@ -53,67 +280,205 @@ export function useAuth(): AuthState {
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!mounted) return;
       setSession(nextSession);
-      setLoading(false);
     });
 
     return () => {
       mounted = false;
+      setOnSessionExpired(null);
       subscription.unsubscribe();
     };
-  }, [env.isConfigured]);
+  }, [env.isConfigured, syncSupabaseSession]);
 
   const clearMessages = useCallback(() => {
     setError(null);
     setNotice(null);
   }, []);
 
-  const signIn = useCallback(async (email: string, password: string): Promise<boolean> => {
+  const signIn = useCallback(
+    async (email: string, password: string, turnstileToken?: string): Promise<boolean> => {
+      setError(null);
+      setNotice(null);
+      const trimmedEmail = email.trim();
+      try {
+        const res = await loginWithAmygdala({
+          email: trimmedEmail,
+          password,
+          ...(turnstileToken ? { turnstileToken } : {}),
+        });
+
+        if (res.mfaRequired) {
+          setMfaChallenge({ mfaToken: res.mfaToken, email: trimmedEmail });
+          return true;
+        }
+
+        setLoginFailureCount(0);
+        setMfaChallenge(null);
+        setAmygdalaUser(res.user);
+        await syncSupabaseSession();
+        return true;
+      } catch (err: unknown) {
+        setLoginFailureCount((prev) => prev + 1);
+        setError(err instanceof Error ? err.message : 'Unable to sign in.');
+        return false;
+      }
+    },
+    [syncSupabaseSession],
+  );
+
+  const signUp = useCallback(
+    async (
+      email: string,
+      password: string,
+      name?: string,
+      turnstileToken?: string,
+    ): Promise<boolean> => {
+      setError(null);
+      setNotice(null);
+      try {
+        const res = await signupWithAmygdala({
+          email: email.trim(),
+          password,
+          ...(name?.trim() ? { name: name.trim() } : {}),
+          turnstileToken: turnstileToken ?? '',
+        });
+        setLoginFailureCount(0);
+        setAmygdalaUser(res.user);
+        await syncSupabaseSession();
+        return true;
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unable to create account.');
+        return false;
+      }
+    },
+    [syncSupabaseSession],
+  );
+
+  const verifyLoginMfa = useCallback(
+    async (code: string): Promise<boolean> => {
+      if (!mfaChallenge) {
+        setError('MFA session expired. Please sign in again.');
+        return false;
+      }
+      setError(null);
+      try {
+        const res = await verifyMfaLoginChallenge({
+          mfaToken: mfaChallenge.mfaToken,
+          code: code.trim(),
+        });
+        setLoginFailureCount(0);
+        setMfaChallenge(null);
+        setAmygdalaUser(res.user);
+        await syncSupabaseSession();
+        return true;
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Invalid verification code.');
+        return false;
+      }
+    },
+    [mfaChallenge, syncSupabaseSession],
+  );
+
+  const cancelMfaChallenge = useCallback(() => {
+    setMfaChallenge(null);
     setError(null);
-    setNotice(null);
-    const supabase = getSupabaseClient();
-    const { data, error: authError } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-
-    if (authError) {
-      setError(authError.message);
-      return false;
-    }
-
-    setSession(data.session);
-    return true;
   }, []);
 
-  const signUp = useCallback(async (email: string, password: string): Promise<boolean> => {
+  const startOAuth = useCallback((provider: 'google' | 'github') => {
     setError(null);
     setNotice(null);
-    const supabase = getSupabaseClient();
-    const { data, error: authError } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
-    });
+    window.location.assign(buildOAuthRedirectUrl(provider));
+  }, []);
 
-    if (authError) {
-      setError(authError.message);
+  const requestPasswordReset = useCallback(async (email: string): Promise<boolean> => {
+    setError(null);
+    setNotice(null);
+    try {
+      await requestAmygdalaPasswordReset(email.trim());
+      setNotice(
+        'If an account matches that email, a password reset link or token has been sent.',
+      );
+      return true;
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not send reset email.');
       return false;
     }
+  }, []);
 
-    if (data.session) {
-      setSession(data.session);
-      return true;
-    }
+  const confirmPasswordReset = useCallback(
+    async (token: string, newPassword: string): Promise<boolean> => {
+      setError(null);
+      setNotice(null);
+      try {
+        await resetAmygdalaPassword(token.trim(), newPassword);
+        setInitialResetToken(null);
+        setNotice('Password updated cleanly. You can now sign in with your new password.');
+        return true;
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Could not reset password.');
+        return false;
+      }
+    },
+    [],
+  );
 
-    setNotice(
-      'Account created. Check your email inbox for a confirmation link before signing in.',
-    );
-    return true;
+  const verifyLegacyPassword = useCallback(
+    async (password: string): Promise<boolean> => {
+      setError(null);
+      try {
+        const result = await linkLegacyAccount(password);
+        await applyBridgeResult(result);
+        return true;
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Could not verify previous password.');
+        return false;
+      }
+    },
+    [applyBridgeResult],
+  );
+
+  const retryBridge = useCallback(async () => {
+    setError(null);
+    await syncSupabaseSession();
+  }, [syncSupabaseSession]);
+
+  const refreshProfile = useCallback(async () => {
+    const fresh = await fetchAmygdalaProfile();
+    setAmygdalaUser(fresh);
+  }, []);
+
+  const updateProfileName = useCallback(async (name: string) => {
+    const updated = await updateAmygdalaProfileName(name.trim());
+    setAmygdalaUser(updated);
+  }, []);
+
+  const enrollMfa = useCallback(async () => {
+    return enrollAmygdalaMfa();
+  }, []);
+
+  const confirmMfaEnrollment = useCallback(async (code: string) => {
+    await verifyAmygdalaMfaEnrollment(code.trim());
+    const fresh = await fetchAmygdalaProfile();
+    setAmygdalaUser(fresh);
+  }, []);
+
+  const disableUserMfa = useCallback(async () => {
+    await disableAmygdalaMfa();
+    const fresh = await fetchAmygdalaProfile();
+    setAmygdalaUser(fresh);
   }, []);
 
   const signOut = useCallback(async (): Promise<void> => {
     setError(null);
     setNotice(null);
+    setMfaChallenge(null);
     await clearAllCachedPdfs();
+    await logoutFromAmygdala();
+    setMemoryAccessToken(null);
+    setAmygdalaUser(null);
+    setBridgeStatus('idle');
+    setBridgeEmail(null);
+    setBridgeErrorCode(null);
+    setBridgeMessage(null);
 
     if (!env.isConfigured) {
       setSession(null);
@@ -121,10 +486,23 @@ export function useAuth(): AuthState {
     }
 
     const supabase = getSupabaseClient();
-    const { error: signOutError } = await supabase.auth.signOut();
-    if (signOutError) {
-      setError(signOutError.message);
-      return;
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
+    setSession(null);
+  }, [env.isConfigured]);
+
+  const deleteAccount = useCallback(async (): Promise<void> => {
+    await deleteAmygdalaAccount();
+    await clearAllCachedPdfs();
+    setMemoryAccessToken(null);
+    setAmygdalaUser(null);
+    setBridgeStatus('idle');
+    setBridgeEmail(null);
+    setBridgeErrorCode(null);
+    setBridgeMessage(null);
+
+    if (env.isConfigured) {
+      const supabase = getSupabaseClient();
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
     }
     setSession(null);
   }, [env.isConfigured]);
@@ -134,10 +512,32 @@ export function useAuth(): AuthState {
     loading,
     user: session?.user ?? null,
     session,
+    amygdalaUser,
+    authConfig,
+    loginFailureCount,
+    mfaChallenge,
+    initialResetToken,
+    bridgeStatus,
+    bridgeEmail,
+    bridgeErrorCode,
+    bridgeMessage,
     error,
     notice,
     signIn,
     signUp,
+    verifyLoginMfa,
+    cancelMfaChallenge,
+    startOAuth,
+    requestPasswordReset,
+    confirmPasswordReset,
+    verifyLegacyPassword,
+    retryBridge,
+    refreshProfile,
+    updateProfileName,
+    enrollMfa,
+    confirmMfaEnrollment,
+    disableUserMfa,
+    deleteAccount,
     signOut,
     clearMessages,
   };

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { AuthScreen } from './components/auth/AuthScreen';
+import { LegacyLinkScreen } from './components/auth/LegacyLinkScreen';
 import { SetupGuide } from './components/setup/SetupGuide';
 import { useAuth } from './hooks/useAuth';
 import type { BookWithProgress } from './lib/libraryApi';
@@ -64,15 +65,49 @@ export function App() {
     );
   }
 
-  if (!auth.user) {
+  if (
+    auth.amygdalaUser &&
+    (auth.bridgeStatus === 'needs_legacy_verification' || auth.bridgeStatus === 'needs_setup')
+  ) {
+    return (
+      <LegacyLinkScreen
+        mode={auth.bridgeStatus}
+        email={auth.bridgeEmail ?? auth.amygdalaUser.email}
+        error={auth.error}
+        bridgeErrorCode={auth.bridgeErrorCode}
+        bridgeMessage={auth.bridgeMessage}
+        theme={theme}
+        onThemeChange={(next) => void handleThemeChange(next, false)}
+        onVerifyLegacyPassword={auth.verifyLegacyPassword}
+        onRetryBridge={auth.retryBridge}
+        onSignOut={async () => {
+          setActiveBook(null);
+          setView('library');
+          await auth.signOut();
+        }}
+      />
+    );
+  }
+
+  if (!auth.amygdalaUser || !auth.user) {
     return (
       <AuthScreen
+        key={auth.initialResetToken ?? 'auth-screen'}
         error={auth.error}
         notice={auth.notice}
         theme={theme}
+        turnstileSiteKey={auth.authConfig.turnstileSiteKey}
+        loginFailureCount={auth.loginFailureCount}
+        mfaChallenge={auth.mfaChallenge}
+        initialResetToken={auth.initialResetToken}
         onThemeChange={(next) => void handleThemeChange(next, false)}
         onSignIn={auth.signIn}
         onSignUp={auth.signUp}
+        onVerifyMfa={auth.verifyLoginMfa}
+        onCancelMfa={auth.cancelMfaChallenge}
+        onOAuth={auth.startOAuth}
+        onRequestPasswordReset={auth.requestPasswordReset}
+        onConfirmPasswordReset={auth.confirmPasswordReset}
         onClearMessages={auth.clearMessages}
       />
     );
@@ -120,6 +155,7 @@ export function App() {
   return (
     <LibraryPage
       user={auth.user}
+      amygdalaUser={auth.amygdalaUser}
       theme={theme}
       onThemeChange={(next, persist = true) => void handleThemeChange(next, persist)}
       onOpenBook={(book) => {
@@ -130,6 +166,11 @@ export function App() {
         setCachedBooks(books);
         setView('stats');
       }}
+      onUpdateProfileName={auth.updateProfileName}
+      onEnrollMfa={auth.enrollMfa}
+      onConfirmMfaEnrollment={auth.confirmMfaEnrollment}
+      onDisableMfa={auth.disableUserMfa}
+      onDeleteAccount={auth.deleteAccount}
       onSignOut={async () => {
         setActiveBook(null);
         setView('library');

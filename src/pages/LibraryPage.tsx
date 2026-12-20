@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { BookOpen, Flame, Loader2, LogOut, Plus, RefreshCw } from 'lucide-react';
+import { BookOpen, Flame, Loader2, LogOut, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
+import type { AmygdalaUser, MfaEnrollResult } from '../lib/amygdalaClient';
+import { AccountSecurityModal } from '../components/auth/AccountSecurityModal';
 import { computeStreaks } from '../lib/habitStats';
 import {
   fetchBooksWithProgress,
@@ -20,19 +22,31 @@ import type { ReaderTheme, ReadingSession, UserSettings } from '../types/domain'
 
 interface LibraryPageProps {
   user: User;
+  amygdalaUser?: AmygdalaUser | null;
   theme?: ReaderTheme;
   onThemeChange?: (nextTheme: ReaderTheme, persist?: boolean) => void;
   onOpenBook: (book: BookWithProgress) => void;
   onOpenStats: (books: BookWithProgress[]) => void;
+  onUpdateProfileName?: (name: string) => Promise<void>;
+  onEnrollMfa?: () => Promise<MfaEnrollResult>;
+  onConfirmMfaEnrollment?: (code: string) => Promise<void>;
+  onDisableMfa?: () => Promise<void>;
+  onDeleteAccount?: () => Promise<void>;
   onSignOut: () => Promise<void>;
 }
 
 export function LibraryPage({
   user,
+  amygdalaUser = null,
   theme = 'day',
   onThemeChange,
   onOpenBook,
   onOpenStats,
+  onUpdateProfileName,
+  onEnrollMfa,
+  onConfirmMfaEnrollment,
+  onDisableMfa,
+  onDeleteAccount,
   onSignOut,
 }: LibraryPageProps) {
   const [books, setBooks] = useState<BookWithProgress[]>([]);
@@ -44,6 +58,7 @@ export function LibraryPage({
   const [signingOut, setSigningOut] = useState(false);
 
   const [showUpload, setShowUpload] = useState(false);
+  const [showAccountModal, setShowAccountModal] = useState(false);
   const [editingBook, setEditingBook] = useState<BookWithProgress | null>(null);
   const [deletingBook, setDeletingBook] = useState<BookWithProgress | null>(null);
   const [lastEditUndo, setLastEditUndo] = useState<{
@@ -143,7 +158,10 @@ export function LibraryPage({
             <BookOpen className="h-5 w-5 text-[var(--accent-primary)]" aria-hidden="true" />
             <div>
               <span className="text-lg font-semibold tracking-tight">Dogear</span>
-              <p className="text-xs text-[var(--text-secondary)]">{user.email}</p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {amygdalaUser?.name ? `${amygdalaUser.name} · ` : ''}
+                {user.email}
+              </p>
             </div>
           </div>
 
@@ -176,6 +194,22 @@ export function LibraryPage({
               <Plus className="h-4 w-4" aria-hidden="true" />
               <span>Upload PDF</span>
             </button>
+
+            {amygdalaUser &&
+              onUpdateProfileName &&
+              onEnrollMfa &&
+              onConfirmMfaEnrollment &&
+              onDisableMfa &&
+              onDeleteAccount && (
+                <button
+                  type="button"
+                  onClick={() => setShowAccountModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-sm font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                >
+                  <ShieldCheck className="h-4 w-4 text-[var(--accent-primary)]" aria-hidden="true" />
+                  <span>Account</span>
+                </button>
+              )}
 
             <button
               type="button"
@@ -354,6 +388,24 @@ export function LibraryPage({
           }}
         />
       )}
+
+      {showAccountModal &&
+        amygdalaUser &&
+        onUpdateProfileName &&
+        onEnrollMfa &&
+        onConfirmMfaEnrollment &&
+        onDisableMfa &&
+        onDeleteAccount && (
+          <AccountSecurityModal
+            amygdalaUser={amygdalaUser}
+            onClose={() => setShowAccountModal(false)}
+            onUpdateName={onUpdateProfileName}
+            onEnrollMfa={onEnrollMfa}
+            onConfirmMfaEnrollment={onConfirmMfaEnrollment}
+            onDisableMfa={onDisableMfa}
+            onDeleteAccount={onDeleteAccount}
+          />
+        )}
     </div>
   );
 }
