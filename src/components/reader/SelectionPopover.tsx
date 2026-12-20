@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Check, Copy, StickyNote, Volume2, X } from 'lucide-react';
+import { BookA, Check, Copy, Loader2, StickyNote, Volume2, X } from 'lucide-react';
 import type { CapturedSelection } from '../../lib/coordinates';
-import type { HighlightColor } from '../../types/domain';
+import type { HighlightColor, WordDefinition } from '../../types/domain';
 
 interface SelectionPopoverProps {
   selection: CapturedSelection;
   onSaveHighlight: (color: HighlightColor, noteText?: string) => Promise<void>;
+  onLookupWordDefinition?: (selection: CapturedSelection) => Promise<WordDefinition>;
   onReadFromSelection?: (pageNumber: number, selectedText: string) => void;
   onDismiss: () => void;
 }
@@ -20,6 +21,7 @@ const COLORS: { id: HighlightColor; label: string; swatchClass: string }[] = [
 export function SelectionPopover({
   selection,
   onSaveHighlight,
+  onLookupWordDefinition,
   onReadFromSelection,
   onDismiss,
 }: SelectionPopoverProps) {
@@ -28,6 +30,10 @@ export function SelectionPopover({
   const [showNoteInput, setShowNoteInput] = useState(false);
   const [noteText, setNoteText] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookupResult, setLookupResult] = useState<WordDefinition | null>(null);
 
   async function handleCopy() {
     try {
@@ -59,11 +65,28 @@ export function SelectionPopover({
     }
   }
 
+  async function handleFindMeaning() {
+    if (!onLookupWordDefinition) return;
+    setShowNoteInput(false);
+    setLookupError(null);
+    setLookupResult(null);
+    setLookupLoading(true);
+    try {
+      const saved = await onLookupWordDefinition(selection);
+      setLookupResult(saved);
+    } catch (err: unknown) {
+      setLookupError(err instanceof Error ? err.message : 'Could not find word definition.');
+    } finally {
+      setLookupLoading(false);
+    }
+  }
+
+  const expandedPanel = showNoteInput || lookupLoading || Boolean(lookupResult) || Boolean(lookupError);
   const clampedLeft =
     typeof window !== 'undefined'
-      ? Math.min(Math.max(16, selection.anchorX), window.innerWidth - 280)
+      ? Math.min(Math.max(16, selection.anchorX), Math.max(16, window.innerWidth - 336))
       : selection.anchorX;
-  const clampedTop = Math.max(16, selection.anchorY - (showNoteInput ? 160 : 54));
+  const clampedTop = Math.max(16, selection.anchorY - (expandedPanel ? 195 : 54));
 
   return (
     <div
@@ -75,7 +98,7 @@ export function SelectionPopover({
           e.preventDefault();
         }
       }}
-      className="fixed z-50 w-max max-w-[300px] -translate-x-1/2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 shadow-xl"
+      className="fixed z-50 w-max max-w-[320px] -translate-x-1/2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 shadow-xl"
       style={{ left: `${clampedLeft}px`, top: `${clampedTop}px` }}
       role="dialog"
       aria-label="Selection actions"
@@ -99,6 +122,24 @@ export function SelectionPopover({
             </>
           )}
         </button>
+
+        {onLookupWordDefinition && (
+          <button
+            type="button"
+            disabled={lookupLoading}
+            onClick={() => void handleFindMeaning()}
+            aria-label="Find meaning and definition"
+            title="Find meaning & underline word"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[var(--accent-primary)] hover:bg-[var(--accent-soft)] disabled:opacity-60"
+          >
+            {lookupLoading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <BookA className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>Meaning</span>
+          </button>
+        )}
 
         <div className="h-4 w-px bg-[var(--border-subtle)]" />
 
@@ -127,7 +168,11 @@ export function SelectionPopover({
 
         <button
           type="button"
-          onClick={() => setShowNoteInput((prev) => !prev)}
+          onClick={() => {
+            setLookupError(null);
+            setLookupResult(null);
+            setShowNoteInput((prev) => !prev);
+          }}
           aria-expanded={showNoteInput}
           title="Attach a note"
           className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
@@ -156,6 +201,51 @@ export function SelectionPopover({
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
+
+      {lookupError && (
+        <div
+          role="alert"
+          className="mt-2 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2.5 py-1.5 text-xs text-[var(--danger-text)]"
+        >
+          {lookupError}
+        </div>
+      )}
+
+      {lookupResult && (
+        <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto border-t border-[var(--border-subtle)] pt-2 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="font-semibold capitalize">{lookupResult.word}</span>
+              {lookupResult.phonetic && (
+                <span className="ml-1.5 text-[11px] text-[var(--text-secondary)]">
+                  {lookupResult.phonetic}
+                </span>
+              )}
+            </div>
+            <span className="rounded-full bg-[var(--success-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--success-text)]">
+              Underlined
+            </span>
+          </div>
+          {lookupResult.meanings.slice(0, 2).map((meaning, idx) => (
+            <div key={`${meaning.partOfSpeech}-${idx}`} className="space-y-0.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--accent-primary)]">
+                {meaning.partOfSpeech}
+              </span>
+              <p className="leading-snug text-[var(--text-primary)]">
+                {meaning.definitions[0]?.definition}
+              </p>
+              {meaning.definitions[0]?.example && (
+                <p className="text-[11px] italic text-[var(--text-secondary)]">
+                  “{meaning.definitions[0].example}”
+                </p>
+              )}
+            </div>
+          ))}
+          <p className="text-[10px] text-[var(--text-secondary)]">
+            Hover over the underlined word anytime to view this definition.
+          </p>
+        </div>
+      )}
 
       {showNoteInput && (
         <div className="mt-2 space-y-2 border-t border-[var(--border-subtle)] pt-2">

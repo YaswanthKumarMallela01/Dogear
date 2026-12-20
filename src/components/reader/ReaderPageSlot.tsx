@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { renderPdfPageToImageAndText } from '../../lib/pdfEngine';
 import { findMatchingSpanIndices } from '../../lib/speech';
-import type { Highlight, OcrWordBox } from '../../types/domain';
+import type { Highlight, OcrWordBox, WordDefinition } from '../../types/domain';
 import { HighlightLayer } from './HighlightLayer';
 import { OcrTextOverlay } from './OcrTextOverlay';
 
@@ -12,6 +12,7 @@ interface ReaderPageSlotProps {
   isActive: boolean;
   targetWidth: number;
   highlights?: Highlight[];
+  wordDefinitions?: WordDefinition[];
   ocrWords?: OcrWordBox[];
   searchQuery?: string;
   activeSpeechSentence?: string | null;
@@ -23,6 +24,7 @@ export function ReaderPageSlot({
   isActive,
   targetWidth,
   highlights = [],
+  wordDefinitions = [],
   ocrWords = [],
   searchQuery = '',
   activeSpeechSentence = null,
@@ -137,7 +139,7 @@ export function ReaderPageSlot({
         </div>
       )}
 
-      <HighlightLayer highlights={highlights} />
+      <HighlightLayer highlights={highlights} wordDefinitions={wordDefinitions} />
       <div ref={textLayerRef} className="textLayer" />
       {showOcrOverlay && (
         <OcrTextOverlay

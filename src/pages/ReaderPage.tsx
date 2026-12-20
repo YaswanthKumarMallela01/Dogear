@@ -20,6 +20,13 @@ import {
   type IndexedBookPage,
 } from '../lib/bookSearch';
 import { captureSelectionFromDocument, type CapturedSelection } from '../lib/coordinates';
+import {
+  deleteWordDefinition,
+  fetchBookWordDefinitions,
+  findHoveredDefinition,
+  lookupWordDefinition,
+  saveWordDefinition,
+} from '../lib/dictionaryApi';
 import { loadBookPdfBytes, type BookWithProgress } from '../lib/libraryApi';
 import { downloadMarkdownFile, formatAnnotationsMarkdown } from '../lib/markdownExport';
 import {
@@ -46,6 +53,7 @@ import type {
   PageText,
   ReaderTheme,
   UserSettings,
+  WordDefinition,
 } from '../types/domain';
 import { FlipBookReader, type FlipBookHandle } from '../components/reader/FlipBookReader';
 import { MagnifierLens } from '../components/reader/MagnifierLens';
@@ -53,6 +61,7 @@ import { ReadAloudBar } from '../components/reader/ReadAloudBar';
 import { ReaderSidebar, type ReaderSidebarTab } from '../components/reader/ReaderSidebar';
 import { ReaderToolbar } from '../components/reader/ReaderToolbar';
 import { SelectionPopover } from '../components/reader/SelectionPopover';
+import { WordDefinitionTooltip } from '../components/reader/WordDefinitionTooltip';
 import { ZoomedSpreadReader } from '../components/reader/ZoomedSpreadReader';
 import { useReadAloud } from '../hooks/useReadAloud';
 import { useReadingTracker } from '../hooks/useReadingTracker';
@@ -87,6 +96,13 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
   const [outline, setOutline] = useState<OutlineNode[]>([]);
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
+  const [wordDefinitions, setWordDefinitions] = useState<WordDefinition[]>([]);
+  const [hoveredDefinition, setHoveredDefinition] = useState<{
+    definition: WordDefinition;
+    anchorX: number;
+    anchorY: number;
+  } | null>(null);
+  const tooltipHideTimerRef = useRef<number | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [sessions, setSessions] = useState<ReadingSession[]>([]);
   const [pageTexts, setPageTexts] = useState<Map<number, PageText>>(() => new Map());
@@ -154,6 +170,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
       fetchUserSettings(user.id).catch(() => createDefaultUserSettings(user.id)),
       fetchBookmarks(user.id, book.id).catch(() => [] as Bookmark[]),
       fetchBookAnnotations(user.id, book.id).catch(() => ({ highlights: [], notes: [] })),
+      fetchBookWordDefinitions(user.id, book.id).catch(() => [] as WordDefinition[]),
       fetchBookPageTexts(user.id, book.id).catch(() => new Map<number, PageText>()),
       fetchReadingSessions(user.id).catch(() => [] as ReadingSession[]),
     ])
@@ -164,6 +181,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
           remoteSettings,
           remoteBookmarks,
           annotations,
+          remoteWordDefinitions,
           remotePageTexts,
           remoteSessions,
         ]) => {
@@ -194,6 +212,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
           setOutline(toc);
           setBookmarks(remoteBookmarks);
           setHighlights(annotations.highlights);
+          setWordDefinitions(remoteWordDefinitions);
           setNotes(annotations.notes);
           setPageTexts(remotePageTexts);
           setSessions(remoteSessions);
@@ -344,6 +363,118 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
     }
     return map;
   }, [highlights]);
+
+  const wordDefinitionsByPage = useMemo(() => {
+    const map = new Map<number, WordDefinition[]>();
+    for (const def of wordDefinitions) {
+      const list = map.get(def.pageNumber) ?? [];
+      list.push(def);
+      map.set(def.pageNumber, list);
+    }
+    return map;
+  }, [wordDefinitions]);
+
+  const clearTooltipHideTimer = useCallback(() => {
+    if (tooltipHideTimerRef.current !== null) {
+      window.clearTimeout(tooltipHideTimerRef.current);
+      tooltipHideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleTooltipHide = useCallback(() => {
+    clearTooltipHideTimer();
+    tooltipHideTimerRef.current = window.setTimeout(() => {
+      setHoveredDefinition(null);
+    }, 180);
+  }, [clearTooltipHideTimer]);
+
+  useEffect(() => {
+    const stageEl = stageContainerRef.current;
+    if (!stageEl || loading || wordDefinitions.length === 0) {
+      return;
+    }
+
+    const handleMouseMove = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-word-tooltip="true"]')) {
+        clearTooltipHideTimer();
+        return;
+      }
+      if (target?.closest('[data-selection-popover="true"]') || magnifierEnabled) {
+        scheduleTooltipHide();
+        return;
+      }
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) {
+        scheduleTooltipHide();
+        return;
+      }
+
+      const pageEl = target?.closest<HTMLElement>('[data-page-number]');
+      if (!pageEl) {
+        scheduleTooltipHide();
+        return;
+      }
+
+      const pageNumber = Number.parseInt(pageEl.dataset.pageNumber ?? '', 10);
+      const defsOnPage = wordDefinitionsByPage.get(pageNumber);
+      if (!defsOnPage || defsOnPage.length === 0) {
+        scheduleTooltipHide();
+        return;
+      }
+
+      const rect = pageEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return;
+      }
+      const normX = (event.clientX - rect.left) / rect.width;
+      const normY = (event.clientY - rect.top) / rect.height;
+      const match = findHoveredDefinition(defsOnPage, normX, normY);
+      if (!match) {
+        scheduleTooltipHide();
+        return;
+      }
+
+      clearTooltipHideTimer();
+      const firstRect = match.rects[0];
+      const anchorX = firstRect
+        ? rect.left + (firstRect.x + firstRect.width / 2) * rect.width
+        : event.clientX;
+      const anchorY = firstRect ? rect.top + firstRect.y * rect.height : event.clientY;
+      setHoveredDefinition({ definition: match, anchorX, anchorY });
+    };
+
+    const handleMouseLeave = () => {
+      scheduleTooltipHide();
+    };
+
+    stageEl.addEventListener('mousemove', handleMouseMove);
+    stageEl.addEventListener('mouseleave', handleMouseLeave);
+    return () => {
+      stageEl.removeEventListener('mousemove', handleMouseMove);
+      stageEl.removeEventListener('mouseleave', handleMouseLeave);
+      clearTooltipHideTimer();
+    };
+  }, [clearTooltipHideTimer, loading, magnifierEnabled, scheduleTooltipHide, wordDefinitions.length, wordDefinitionsByPage]);
+
+  const handleLookupWordDefinition = async (selection: CapturedSelection): Promise<WordDefinition> => {
+    const lookup = await lookupWordDefinition(selection.selectedText);
+    const saved = await saveWordDefinition({
+      userId: user.id,
+      bookId: book.id,
+      pageNumber: selection.pageNumber,
+      lookup,
+      rects: selection.rects,
+    });
+    setWordDefinitions((prev) => [...prev, saved]);
+    return saved;
+  };
+
+  const handleRemoveWordDefinition = (definitionId: string) => {
+    setHoveredDefinition((prev) => (prev?.definition.id === definitionId ? null : prev));
+    setWordDefinitions((prev) => prev.filter((item) => item.id !== definitionId));
+    void deleteWordDefinition(user.id, book.id, definitionId);
+  };
 
   const searchResult = useMemo(
     () => searchIndexedBook(bookTextIndex, totalPages, searchQuery),
@@ -1201,6 +1332,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
               currentPage={currentPage}
               aspectRatio={aspectRatio}
               highlightsByPage={highlightsByPage}
+              wordDefinitionsByPage={wordDefinitionsByPage}
               pageTexts={pageTexts}
               searchQuery={searchQuery}
               activeSpeech={readAloud.activeSpeech}
@@ -1215,6 +1347,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
               aspectRatio={aspectRatio}
               zoom={zoom}
               highlightsByPage={highlightsByPage}
+              wordDefinitionsByPage={wordDefinitionsByPage}
               pageTexts={pageTexts}
               searchQuery={searchQuery}
               activeSpeech={readAloud.activeSpeech}
@@ -1233,6 +1366,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
             <SelectionPopover
               selection={capturedSelection}
               onSaveHighlight={handleSaveHighlight}
+              onLookupWordDefinition={handleLookupWordDefinition}
               onReadFromSelection={(pageNumber, selectedText) => {
                 setReadAloudOpen(true);
                 readAloud.playFromSelection(pageNumber, selectedText);
@@ -1240,6 +1374,17 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
                 setCapturedSelection(null);
               }}
               onDismiss={() => setCapturedSelection(null)}
+            />
+          )}
+
+          {hoveredDefinition && !capturedSelection && !magnifierEnabled && (
+            <WordDefinitionTooltip
+              definition={hoveredDefinition.definition}
+              anchorX={hoveredDefinition.anchorX}
+              anchorY={hoveredDefinition.anchorY}
+              onMouseEnter={clearTooltipHideTimer}
+              onMouseLeave={scheduleTooltipHide}
+              onRemove={handleRemoveWordDefinition}
             />
           )}
 

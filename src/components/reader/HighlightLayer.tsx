@@ -1,4 +1,4 @@
-import type { Highlight, HighlightColor } from '../../types/domain';
+import type { Highlight, HighlightColor, WordDefinition } from '../../types/domain';
 
 const COLOR_STYLES: Record<HighlightColor, string> = {
   amber: 'rgba(245, 194, 66, 0.36)',
@@ -9,10 +9,11 @@ const COLOR_STYLES: Record<HighlightColor, string> = {
 
 interface HighlightLayerProps {
   highlights: Highlight[];
+  wordDefinitions?: WordDefinition[];
 }
 
-export function HighlightLayer({ highlights }: HighlightLayerProps) {
-  if (highlights.length === 0) return null;
+export function HighlightLayer({ highlights, wordDefinitions = [] }: HighlightLayerProps) {
+  if (highlights.length === 0 && wordDefinitions.length === 0) return null;
 
   return (
     <div
@@ -31,6 +32,24 @@ export function HighlightLayer({ highlights }: HighlightLayerProps) {
               backgroundColor: COLOR_STYLES[highlight.color],
             }}
             className="absolute rounded-[2px]"
+          />
+        )),
+      )}
+
+      {wordDefinitions.map((def) =>
+        def.rects.map((rect, idx) => (
+          <div
+            key={`def-${def.id}-${idx}`}
+            data-word-underline={def.word}
+            style={{
+              left: `${rect.x * 100}%`,
+              top: `${rect.y * 100}%`,
+              width: `${rect.width * 100}%`,
+              height: `${rect.height * 100}%`,
+              borderBottom: '2px dotted var(--accent-primary)',
+              backgroundColor: 'color-mix(in srgb, var(--accent-primary) 10%, transparent)',
+            }}
+            className="absolute rounded-[1px]"
           />
         )),
       )}

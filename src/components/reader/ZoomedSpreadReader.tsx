@@ -5,7 +5,7 @@ import type { ActiveSpeechState } from '../../hooks/useReadAloud';
 import { renderPdfPageToSharpCanvas } from '../../lib/pdfEngine';
 import { findMatchingSpanIndices } from '../../lib/speech';
 import { getVisibleSpreadPages } from '../../lib/zoom';
-import type { Highlight, OcrWordBox, PageText } from '../../types/domain';
+import type { Highlight, OcrWordBox, PageText, WordDefinition } from '../../types/domain';
 import { HighlightLayer } from './HighlightLayer';
 import { OcrTextOverlay } from './OcrTextOverlay';
 
@@ -15,6 +15,7 @@ interface ZoomedPageCanvasProps {
   targetWidth: number;
   aspectRatio: number;
   highlights?: Highlight[];
+  wordDefinitions?: WordDefinition[];
   ocrWords?: OcrWordBox[];
   searchQuery?: string;
   activeSpeechSentence?: string | null;
@@ -26,6 +27,7 @@ function ZoomedPageCanvas({
   targetWidth,
   aspectRatio,
   highlights = [],
+  wordDefinitions = [],
   ocrWords = [],
   searchQuery = '',
   activeSpeechSentence = null,
@@ -107,7 +109,7 @@ function ZoomedPageCanvas({
       style={{ width: `${size.w}px`, height: `${size.h}px` }}
     >
       <canvas ref={canvasRef} className="block" style={{ filter: 'var(--page-filter)' }} />
-      <HighlightLayer highlights={highlights} />
+      <HighlightLayer highlights={highlights} wordDefinitions={wordDefinitions} />
       <div ref={textLayerRef} className="textLayer" />
       {!hasTextLayer && ocrWords.length > 0 && (
         <OcrTextOverlay
@@ -130,6 +132,7 @@ interface ZoomedSpreadReaderProps {
   aspectRatio: number;
   zoom: number;
   highlightsByPage?: Map<number, Highlight[]>;
+  wordDefinitionsByPage?: Map<number, WordDefinition[]>;
   pageTexts?: Map<number, PageText>;
   searchQuery?: string;
   activeSpeech?: ActiveSpeechState | null;
@@ -144,6 +147,7 @@ export function ZoomedSpreadReader({
   aspectRatio,
   zoom,
   highlightsByPage,
+  wordDefinitionsByPage,
   pageTexts,
   searchQuery,
   activeSpeech,
@@ -300,6 +304,7 @@ export function ZoomedSpreadReader({
               targetWidth={targetWidth}
               aspectRatio={aspectRatio}
               highlights={highlightsByPage?.get(pageNum)}
+              wordDefinitions={wordDefinitionsByPage?.get(pageNum)}
               ocrWords={pageTexts?.get(pageNum)?.words}
               searchQuery={searchQuery}
               activeSpeechSentence={

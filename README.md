@@ -54,6 +54,7 @@ Run the files in `supabase/migrations/` in order inside **Supabase Dashboard →
 3. `supabase/migrations/202612130003_increment_reading_session.sql` — Atomic `increment_reading_session` RPC for reading habit deltas
 4. `supabase/migrations/202612130004_table_grants.sql` — Explicit `authenticated` table & RPC grants (also included in `0001`/`0003` for fresh setups)
 5. `supabase/migrations/202612200001_amygdala_user_links.sql` — Server-only `amygdala_user_links` identity bridge preserving existing user libraries cleanly
+6. `supabase/migrations/202612200002_word_definitions.sql` — Optional cloud-synced `word_definitions` table for underlined dictionary meanings (also cached locally in the browser)
 
 ### 4. Start locally & verify
 ```bash

@@ -52,4 +52,33 @@ describe('SelectionPopover', () => {
 
     expect(onSaveHighlight).toHaveBeenCalledWith('amber', 'Favorite quote');
   });
+
+  it('looks up word meaning & shows underlined confirmation', async () => {
+    const user = userEvent.setup();
+    const onLookupWordDefinition = vi.fn().mockResolvedValue({
+      id: 'd1',
+      userId: 'u1',
+      bookId: 'b1',
+      pageNumber: 7,
+      word: 'silence',
+      phonetic: '/ˈsaɪləns/',
+      meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'Absence of sound.' }] }],
+      rects: [{ x: 0.12, y: 0.34, width: 0.1, height: 0.03 }],
+      createdAt: '2026-12-20T00:00:00Z',
+    });
+
+    render(
+      <SelectionPopover
+        selection={{ ...sampleSelection, selectedText: 'Silence' }}
+        onSaveHighlight={vi.fn()}
+        onLookupWordDefinition={onLookupWordDefinition}
+        onDismiss={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: /Find meaning and definition/i }));
+    expect(onLookupWordDefinition).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Absence of sound.')).toBeInTheDocument();
+    expect(screen.getByText('Underlined')).toBeInTheDocument();
+  });
 });

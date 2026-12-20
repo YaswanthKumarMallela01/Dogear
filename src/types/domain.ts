@@ -105,3 +105,25 @@ export interface UserSettings {
   speechVoiceUri: string | null;
   updatedAt: string;
 }
+
+export interface DictionaryDefinitionItem {
+  definition: string;
+  example?: string;
+}
+
+export interface DictionaryMeaning {
+  partOfSpeech: string;
+  definitions: DictionaryDefinitionItem[];
+}
+
+export interface WordDefinition {
+  id: string;
+  userId: string;
+  bookId: string;
+  pageNumber: number;
+  word: string;
+  phonetic?: string;
+  meanings: DictionaryMeaning[];
+  rects: NormalizedRect[];
+  createdAt: string;
+}

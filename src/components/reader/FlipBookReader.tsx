@@ -5,7 +5,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ActiveSpeechState } from '../../hooks/useReadAloud';
 import { isPageInWindow } from '../../lib/pdfEngine';
-import type { Highlight, PageText } from '../../types/domain';
+import type { Highlight, PageText, WordDefinition } from '../../types/domain';
 import { ReaderPageSlot } from './ReaderPageSlot';
 
 export interface FlipBookHandle {
@@ -20,6 +20,7 @@ interface FlipBookReaderProps {
   currentPage: number;
   aspectRatio: number;
   highlightsByPage?: Map<number, Highlight[]>;
+  wordDefinitionsByPage?: Map<number, WordDefinition[]>;
   pageTexts?: Map<number, PageText>;
   searchQuery?: string;
   activeSpeech?: ActiveSpeechState | null;
@@ -34,6 +35,7 @@ export function FlipBookReader({
   currentPage,
   aspectRatio,
   highlightsByPage,
+  wordDefinitionsByPage,
   pageTexts,
   searchQuery,
   activeSpeech,
@@ -209,6 +211,7 @@ export function FlipBookReader({
             isActive={isPageInWindow(pageNumber, currentPage, totalPages, 3)}
             targetWidth={pageRenderWidth}
             highlights={highlightsByPage?.get(pageNumber)}
+            wordDefinitions={wordDefinitionsByPage?.get(pageNumber)}
             ocrWords={pageTexts?.get(pageNumber)?.words}
             searchQuery={searchQuery}
             activeSpeechSentence={
