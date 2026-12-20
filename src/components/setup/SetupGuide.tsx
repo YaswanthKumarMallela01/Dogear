@@ -49,12 +49,12 @@ export function SetupGuide({ theme = 'day', onThemeChange }: SetupGuideProps) {
               <span>2. Apply SQL migrations</span>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-              Run the SQL files in{' '}
+              Run all SQL files in{' '}
               <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">supabase/migrations/</code>{' '}
               inside the Supabase SQL Editor to create all tables, Row Level Security policies,
-              table grants, and the private{' '}
+              table grants, the private{' '}
               <code className="rounded bg-[var(--bg-surface)] px-1.5 py-0.5">books</code> storage
-              bucket.
+              bucket, and the Amygdala identity bridge.
             </p>
           </div>
         </div>
