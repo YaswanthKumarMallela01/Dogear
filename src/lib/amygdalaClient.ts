@@ -65,9 +65,22 @@ export class AmygdalaHttpError extends Error {
   }
 }
 
+export const AMYGDALA_ERROR_CODES = {
+  USER_BLOCKED: 'USER_BLOCKED_BY_AMYGDALA',
+  SESSION_REVOKED: 'SESSION_REVOKED',
+} as const;
+
+export interface SessionExpiredInfo {
+  message: string;
+  code?: string;
+}
+
 let memoryAccessToken: string | null = null;
-let inFlightRefresh: Promise<string | null> | null = null;
-let sessionExpiredHandler: (() => void) | null = null;
+let inFlightRefresh: Promise<{
+  token: string | null;
+  error?: { status: number; message: string; code?: string };
+}> | null = null;
+let sessionExpiredHandler: ((info?: SessionExpiredInfo) => void) | null = null;
 
 export function setMemoryAccessToken(token: string | null): void {
   memoryAccessToken = token?.trim() || null;
@@ -77,7 +90,7 @@ export function getMemoryAccessToken(): string | null {
   return memoryAccessToken;
 }
 
-export function setOnSessionExpired(handler: (() => void) | null): void {
+export function setOnSessionExpired(handler: ((info?: SessionExpiredInfo) => void) | null): void {
   sessionExpiredHandler = handler;
 }
 
@@ -113,7 +126,10 @@ async function parseJsonPayload(response: Response): Promise<Record<string, unkn
   }
 }
 
-async function singleFlightRefresh(): Promise<string | null> {
+async function singleFlightRefresh(): Promise<{
+  token: string | null;
+  error?: { status: number; message: string; code?: string };
+}> {
   if (inFlightRefresh) {
     return inFlightRefresh;
   }
@@ -128,16 +144,25 @@ async function singleFlightRefresh(): Promise<string | null> {
       });
 
       if (!response.ok) {
+        const data = await parseJsonPayload(response);
         setMemoryAccessToken(null);
-        return null;
+        const code = typeof data.code === 'string' ? data.code : undefined;
+        const message =
+          code === AMYGDALA_ERROR_CODES.SESSION_REVOKED
+            ? 'Your session has been revoked by Amygdala. Please sign in again.'
+            : mapFriendlyHttpError(response.status, data.error as string | undefined);
+        return {
+          token: null,
+          error: { status: response.status, message, code },
+        };
       }
 
       const data = await parseJsonPayload(response);
       const nextToken = typeof data.accessToken === 'string' ? data.accessToken : null;
       setMemoryAccessToken(nextToken);
-      return nextToken;
+      return { token: nextToken };
     } catch {
-      return null;
+      return { token: null };
     } finally {
       inFlightRefresh = null;
     }
@@ -148,8 +173,8 @@ async function singleFlightRefresh(): Promise<string | null> {
 
 /**
  * Single authenticated fetch wrapper attaching the in-memory access token, performing
- * single-flight silent refresh on 401, retrying concurrent requests once, and triggering
- * logout cleanup if refresh fails.
+ * single-flight silent refresh on regular 401 expiry, immediately signing out without retry
+ * on SESSION_REVOKED or USER_BLOCKED_BY_AMYGDALA, and surfacing upstream error codes.
  */
 export async function amygdalaAuthFetch<T = Record<string, unknown>>(
   path: string,
@@ -172,7 +197,22 @@ export async function amygdalaAuthFetch<T = Record<string, unknown>>(
 
   let token = memoryAccessToken;
   if (!token) {
-    token = await singleFlightRefresh();
+    const initialRefresh = await singleFlightRefresh();
+    if (!initialRefresh.token && initialRefresh.error) {
+      const code = initialRefresh.error.code;
+      if (
+        code === AMYGDALA_ERROR_CODES.USER_BLOCKED ||
+        code === AMYGDALA_ERROR_CODES.SESSION_REVOKED
+      ) {
+        sessionExpiredHandler?.({ message: initialRefresh.error.message, code });
+        throw new AmygdalaHttpError(
+          initialRefresh.error.status,
+          initialRefresh.error.message,
+          code,
+        );
+      }
+    }
+    token = initialRefresh.token;
   }
 
   let response: Response;
@@ -186,28 +226,61 @@ export async function amygdalaAuthFetch<T = Record<string, unknown>>(
     );
   }
 
-  if (response.status === 401) {
-    const refreshedToken = await singleFlightRefresh();
-    if (!refreshedToken) {
+  if (response.status === 403) {
+    const errBody = await parseJsonPayload(response);
+    const code = typeof errBody.code === 'string' ? errBody.code : undefined;
+    const message = mapFriendlyHttpError(403, errBody.error as string | undefined);
+    if (code === AMYGDALA_ERROR_CODES.USER_BLOCKED) {
       setMemoryAccessToken(null);
-      sessionExpiredHandler?.();
-      const errBody = await parseJsonPayload(response);
+      sessionExpiredHandler?.({ message, code });
+    }
+    throw new AmygdalaHttpError(403, message, code);
+  }
+
+  if (response.status === 401) {
+    const errBody = await parseJsonPayload(response);
+    const code = typeof errBody.code === 'string' ? errBody.code : undefined;
+    if (code === AMYGDALA_ERROR_CODES.SESSION_REVOKED) {
+      const message = 'Your session has been revoked by Amygdala. Please sign in again.';
+      setMemoryAccessToken(null);
+      sessionExpiredHandler?.({ message, code });
+      throw new AmygdalaHttpError(401, message, code);
+    }
+
+    const refreshed = await singleFlightRefresh();
+    if (!refreshed.token) {
+      setMemoryAccessToken(null);
+      const finalCode = refreshed.error?.code ?? code;
+      const finalMessage =
+        refreshed.error?.code === AMYGDALA_ERROR_CODES.USER_BLOCKED ||
+        refreshed.error?.code === AMYGDALA_ERROR_CODES.SESSION_REVOKED
+          ? refreshed.error.message
+          : mapFriendlyHttpError(401, errBody.error as string | undefined);
+      sessionExpiredHandler?.({ message: finalMessage, code: finalCode });
       throw new AmygdalaHttpError(
-        401,
-        mapFriendlyHttpError(401, errBody.error as string | undefined),
-        errBody.code as string | undefined,
+        refreshed.error?.status ?? 401,
+        finalMessage,
+        finalCode,
       );
     }
-    response = await sendWithToken(refreshedToken);
+    response = await sendWithToken(refreshed.token);
   }
 
   const data = await parseJsonPayload(response);
   if (!response.ok) {
-    throw new AmygdalaHttpError(
-      response.status,
-      mapFriendlyHttpError(response.status, data.error as string | undefined),
-      data.code as string | undefined,
-    );
+    const code = typeof data.code === 'string' ? data.code : undefined;
+    const message =
+      code === AMYGDALA_ERROR_CODES.SESSION_REVOKED
+        ? 'Your session has been revoked by Amygdala. Please sign in again.'
+        : mapFriendlyHttpError(response.status, data.error as string | undefined);
+    if (
+      code === AMYGDALA_ERROR_CODES.USER_BLOCKED ||
+      code === AMYGDALA_ERROR_CODES.SESSION_REVOKED
+    ) {
+      setMemoryAccessToken(null);
+      sessionExpiredHandler?.({ message, code });
+    }
+    throw new AmygdalaHttpError(response.status, message, code);
   }
 
   return data as T;
@@ -270,10 +343,17 @@ export async function fetchAmygdalaConfig(): Promise<AmygdalaConfig> {
 export async function signupWithAmygdala(params: {
   email: string;
   password: string;
-  name?: string;
+  name: string;
   turnstileToken: string;
 }): Promise<AuthSessionResult> {
-  const res = await publicAuthPost<AuthSessionResult>('/api/auth/signup', params);
+  const trimmedName = params.name.trim();
+  if (!trimmedName) {
+    throw new AmygdalaHttpError(400, 'Please enter your name.', 'NAME_REQUIRED');
+  }
+  const res = await publicAuthPost<AuthSessionResult>('/api/auth/signup', {
+    ...params,
+    name: trimmedName,
+  });
   setMemoryAccessToken(res.accessToken);
   return res;
 }
@@ -308,6 +388,7 @@ export async function verifyMfaLoginChallenge(params: {
     throw new AmygdalaHttpError(
       response.status,
       mapFriendlyHttpError(response.status, data.error as string | undefined),
+      data.code as string | undefined,
     );
   }
   setMemoryAccessToken(data.accessToken);
@@ -326,7 +407,23 @@ export async function restoreAmygdalaSession(): Promise<AuthSessionResult | null
       body: '{}',
     });
     if (!response.ok) {
+      const data = await parseJsonPayload(response);
       setMemoryAccessToken(null);
+      const code = typeof data.code === 'string' ? data.code : undefined;
+      if (code === AMYGDALA_ERROR_CODES.USER_BLOCKED) {
+        throw new AmygdalaHttpError(
+          response.status,
+          mapFriendlyHttpError(response.status, data.error as string | undefined),
+          code,
+        );
+      }
+      if (code === AMYGDALA_ERROR_CODES.SESSION_REVOKED) {
+        throw new AmygdalaHttpError(
+          401,
+          'Your session has been revoked by Amygdala. Please sign in again.',
+          code,
+        );
+      }
       return null;
     }
     const data = await parseJsonPayload(response);
@@ -339,7 +436,10 @@ export async function restoreAmygdalaSession(): Promise<AuthSessionResult | null
       accessToken: data.accessToken,
       user: data.user as AmygdalaUser,
     };
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof AmygdalaHttpError) {
+      throw err;
+    }
     return null;
   }
 }

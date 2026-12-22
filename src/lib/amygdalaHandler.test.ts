@@ -175,4 +175,78 @@ describe('amygdalaHandler', () => {
     const res = await handleAuthRequest(req, TEST_ENV, { fetchImpl: fetchImpl as typeof fetch });
     expect(res.status).toBe(200);
   });
+
+  it('does not fall back to JWT claims on /refresh when /me returns USER_BLOCKED_BY_AMYGDALA', async () => {
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
+      if (url.toString().endsWith('/v1/auth/refresh')) {
+        return new Response(
+          JSON.stringify({ accessToken: 'jwt_new', refreshToken: 'rt_new' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.toString().endsWith('/v1/auth/me')) {
+        return new Response(
+          JSON.stringify({
+            error: 'This user has been blocked by Amygdala.',
+            code: 'USER_BLOCKED_BY_AMYGDALA',
+            reason: 'Policy violation',
+          }),
+          { status: 403, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const req = new Request('https://dogear-32p.pages.dev/api/auth/refresh', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: 'dogear_amygdala_rt=rt_old',
+      },
+      body: '{}',
+    });
+
+    const res = await handleAuthRequest(req, TEST_ENV, {
+      fetchImpl: fetchImpl as typeof fetch,
+      verifyJwt: async () => ({ sub: 'amyg_1', email: 'blocked@example.com', iss: 'amygdala' }),
+    });
+    expect(res.status).toBe(403);
+    const json = (await res.json()) as { error: string; code: string };
+    expect(json.code).toBe('USER_BLOCKED_BY_AMYGDALA');
+    expect(json.error).toContain('This user has been blocked by Amygdala.');
+    expect(json.error).toContain('Policy violation');
+    const setCookie =
+      typeof res.headers.getSetCookie === 'function'
+        ? res.headers.getSetCookie().join('; ')
+        : (res.headers.get('set-cookie') ?? '');
+    expect(setCookie).toContain('Max-Age=0');
+  });
+
+  it('preserves SESSION_REVOKED and clears cookie on /me', async () => {
+    const fetchImpl = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({ error: 'Revoked', code: 'SESSION_REVOKED' }),
+        { status: 401, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    const req = new Request('https://dogear-32p.pages.dev/api/auth/me', {
+      method: 'GET',
+      headers: { authorization: 'Bearer valid_jwt' },
+    });
+
+    const res = await handleAuthRequest(req, TEST_ENV, {
+      fetchImpl: fetchImpl as typeof fetch,
+      verifyJwt: async () => ({ sub: 'amyg_1', email: 'reader@example.com', iss: 'amygdala' }),
+    });
+    expect(res.status).toBe(401);
+    const json = (await res.json()) as { error: string; code: string };
+    expect(json.code).toBe('SESSION_REVOKED');
+    expect(json.error).toBe('Your session has been revoked by Amygdala. Please sign in again.');
+    const setCookie =
+      typeof res.headers.getSetCookie === 'function'
+        ? res.headers.getSetCookie().join('; ')
+        : (res.headers.get('set-cookie') ?? '');
+    expect(setCookie).toContain('Max-Age=0');
+  });
 });

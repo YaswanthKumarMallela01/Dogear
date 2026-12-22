@@ -72,6 +72,10 @@ function jsonResponse(
   return new Response(JSON.stringify(body), { status, headers });
 }
 
+const USER_BLOCKED_CODE = 'USER_BLOCKED_BY_AMYGDALA';
+const SESSION_REVOKED_CODE = 'SESSION_REVOKED';
+const SESSION_REVOKED_MESSAGE = 'Your session has been revoked by Amygdala. Please sign in again.';
+
 function normalizeStatusMessage(status: number, rawMessage?: string): string {
   const trimmed = rawMessage?.trim();
   if (trimmed) return trimmed;
@@ -91,6 +95,40 @@ function normalizeStatusMessage(status: number, rawMessage?: string): string {
     default:
       return 'Unable to complete authentication request.';
   }
+}
+
+function formatUpstreamError(
+  status: number,
+  data: Record<string, unknown> | null,
+  fallbackMessage?: string,
+): { error: string; code?: string } {
+  const code = typeof data?.code === 'string' && data.code.trim() ? data.code.trim() : undefined;
+  const rawError =
+    typeof data?.error === 'string' && data.error.trim()
+      ? data.error.trim()
+      : fallbackMessage?.trim();
+  const rawReason =
+    typeof data?.reason === 'string' && data.reason.trim() ? data.reason.trim() : undefined;
+
+  let error =
+    code === SESSION_REVOKED_CODE
+      ? SESSION_REVOKED_MESSAGE
+      : normalizeStatusMessage(status, rawError);
+
+  if (rawReason && !error.toLowerCase().includes(rawReason.toLowerCase())) {
+    error = `${error} (${rawReason})`;
+  }
+
+  return code ? { error, code } : { error };
+}
+
+function shouldClearRefreshCookie(status: number, code?: string): boolean {
+  return (
+    code === USER_BLOCKED_CODE ||
+    code === SESSION_REVOKED_CODE ||
+    status === 401 ||
+    status === 403
+  );
 }
 
 async function parseJsonSafe<T = Record<string, unknown>>(response: Response): Promise<T | null> {
@@ -151,7 +189,13 @@ async function fetchMeUpstream(
   baseUrl: string,
   apiKey: string,
   accessToken: string,
-): Promise<{ ok: boolean; status: number; user: UpstreamUser | null; error?: string }> {
+): Promise<{
+  ok: boolean;
+  status: number;
+  user: UpstreamUser | null;
+  error?: string;
+  code?: string;
+}> {
   const res = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/me`, {
     method: 'GET',
     headers: {
@@ -161,11 +205,13 @@ async function fetchMeUpstream(
   });
 
   if (!res.ok || !res.data || typeof res.data.id !== 'string') {
+    const formatted = formatUpstreamError(res.status, res.data);
     return {
       ok: false,
       status: res.status,
       user: null,
-      error: normalizeStatusMessage(res.status, res.data?.error as string | undefined),
+      error: formatted.error,
+      code: formatted.code,
     };
   }
 
@@ -305,10 +351,12 @@ export async function handleAuthRequest(
       });
 
       if (!upstream.ok || !upstream.data) {
-        return jsonResponse(
-          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
-          upstream.status,
-        );
+        const errBody = formatUpstreamError(upstream.status, upstream.data);
+        const headers: Record<string, string> = {};
+        if (errBody.code === USER_BLOCKED_CODE || errBody.code === SESSION_REVOKED_CODE) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
+        return jsonResponse(errBody, upstream.status, headers);
       }
 
       const accessToken = upstream.data.accessToken as string | undefined;
@@ -343,10 +391,12 @@ export async function handleAuthRequest(
       });
 
       if (!upstream.ok || !upstream.data) {
-        return jsonResponse(
-          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
-          upstream.status,
-        );
+        const errBody = formatUpstreamError(upstream.status, upstream.data);
+        const headers: Record<string, string> = {};
+        if (errBody.code === USER_BLOCKED_CODE || errBody.code === SESSION_REVOKED_CODE) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
+        return jsonResponse(errBody, upstream.status, headers);
       }
 
       if (upstream.data.mfaRequired && typeof upstream.data.mfaToken === 'string') {
@@ -395,15 +445,12 @@ export async function handleAuthRequest(
       });
 
       if (!upstream.ok || !upstream.data) {
+        const errBody = formatUpstreamError(upstream.status, upstream.data);
         const headers: Record<string, string> = {};
-        if (upstream.status === 401 || upstream.status === 403) {
+        if (shouldClearRefreshCookie(upstream.status, errBody.code)) {
           headers['set-cookie'] = buildClearRefreshCookieHeader(https);
         }
-        return jsonResponse(
-          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
-          upstream.status,
-          headers,
-        );
+        return jsonResponse(errBody, upstream.status, headers);
       }
 
       const accessToken = upstream.data.accessToken as string | undefined;
@@ -424,11 +471,25 @@ export async function handleAuthRequest(
       }
 
       const meRes = await fetchMeUpstream(fetchImpl, baseUrl, apiKey, accessToken);
-      const user: UpstreamUser = meRes.user ?? {
-        id: claims.sub,
-        email: claims.email,
-        name: typeof claims.name === 'string' ? claims.name : undefined,
-        mfa_enabled: Boolean(claims.mfa_verified),
+      if (!meRes.ok || !meRes.user) {
+        const errStatus = meRes.status || 401;
+        const headers: Record<string, string> = {};
+        if (shouldClearRefreshCookie(errStatus, meRes.code)) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
+        return jsonResponse(
+          {
+            error: meRes.error ?? 'Unable to verify active session with Amygdala.',
+            ...(meRes.code ? { code: meRes.code } : {}),
+          },
+          errStatus,
+          headers,
+        );
+      }
+
+      const user: UpstreamUser = {
+        ...meRes.user,
+        email: meRes.user.email || claims.email,
       };
 
       const headers: Record<string, string> = {};
@@ -457,9 +518,18 @@ export async function handleAuthRequest(
 
       const meRes = await fetchMeUpstream(fetchImpl, baseUrl, apiKey, accessToken);
       if (!meRes.ok || !meRes.user) {
+        const errStatus = meRes.status || 401;
+        const headers: Record<string, string> = {};
+        if (shouldClearRefreshCookie(errStatus, meRes.code)) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
         return jsonResponse(
-          { error: meRes.error ?? 'Unable to verify user profile with Amygdala.' },
-          meRes.status || 401,
+          {
+            error: meRes.error ?? 'Unable to verify user profile with Amygdala.',
+            ...(meRes.code ? { code: meRes.code } : {}),
+          },
+          errStatus,
+          headers,
         );
       }
 
@@ -573,10 +643,12 @@ export async function handleAuthRequest(
       });
 
       if (!upstream.ok || !upstream.data) {
-        return jsonResponse(
-          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
-          upstream.status,
-        );
+        const errBody = formatUpstreamError(upstream.status, upstream.data);
+        const headers: Record<string, string> = {};
+        if (errBody.code === USER_BLOCKED_CODE || errBody.code === SESSION_REVOKED_CODE) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
+        return jsonResponse(errBody, upstream.status, headers);
       }
 
       const accessToken = upstream.data.accessToken as string | undefined;
@@ -639,10 +711,12 @@ export async function handleAuthRequest(
       });
 
       if (!upstream.ok) {
-        return jsonResponse(
-          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
-          upstream.status,
-        );
+        const errBody = formatUpstreamError(upstream.status, upstream.data);
+        const headers: Record<string, string> = {};
+        if (errBody.code === USER_BLOCKED_CODE || errBody.code === SESSION_REVOKED_CODE) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
+        return jsonResponse(errBody, upstream.status, headers);
       }
 
       if (method === 'DELETE') {
@@ -668,9 +742,18 @@ export async function handleAuthRequest(
 
       const meRes = await fetchMeUpstream(fetchImpl, baseUrl, apiKey, bearerToken);
       if (!meRes.ok || !meRes.user) {
+        const errStatus = meRes.status || 401;
+        const headers: Record<string, string> = {};
+        if (shouldClearRefreshCookie(errStatus, meRes.code)) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
         return jsonResponse(
-          { error: meRes.error ?? 'Could not verify Amygdala user profile.' },
-          meRes.status || 401,
+          {
+            error: meRes.error ?? 'Could not verify Amygdala user profile.',
+            ...(meRes.code ? { code: meRes.code } : {}),
+          },
+          errStatus,
+          headers,
         );
       }
 
@@ -696,9 +779,18 @@ export async function handleAuthRequest(
 
       const meRes = await fetchMeUpstream(fetchImpl, baseUrl, apiKey, bearerToken);
       if (!meRes.ok || !meRes.user) {
+        const errStatus = meRes.status || 401;
+        const headers: Record<string, string> = {};
+        if (shouldClearRefreshCookie(errStatus, meRes.code)) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
         return jsonResponse(
-          { error: meRes.error ?? 'Could not verify Amygdala user profile.' },
-          meRes.status || 401,
+          {
+            error: meRes.error ?? 'Could not verify Amygdala user profile.',
+            ...(meRes.code ? { code: meRes.code } : {}),
+          },
+          errStatus,
+          headers,
         );
       }
 

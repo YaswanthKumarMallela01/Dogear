@@ -3,8 +3,10 @@ import {
   amygdalaAuthFetch,
   AmygdalaHttpError,
   getMemoryAccessToken,
+  restoreAmygdalaSession,
   setMemoryAccessToken,
   setOnSessionExpired,
+  signupWithAmygdala,
 } from './amygdalaClient';
 
 describe('amygdalaClient', () => {
@@ -80,5 +82,117 @@ describe('amygdalaClient', () => {
     await expect(amygdalaAuthFetch('/api/auth/me')).rejects.toBeInstanceOf(AmygdalaHttpError);
     expect(expiredSpy).toHaveBeenCalledTimes(1);
     expect(getMemoryAccessToken()).toBeNull();
+  });
+
+  it('skips refresh loop and clears session immediately on 401 SESSION_REVOKED', async () => {
+    setMemoryAccessToken('revoked_jwt');
+    const expiredSpy = vi.fn();
+    setOnSessionExpired(expiredSpy);
+
+    const fetchMock = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({ error: 'Revoked', code: 'SESSION_REVOKED' }),
+        { status: 401, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(amygdalaAuthFetch('/api/auth/me')).rejects.toThrow(
+      'Your session has been revoked by Amygdala. Please sign in again.',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getMemoryAccessToken()).toBeNull();
+    expect(expiredSpy).toHaveBeenCalledWith({
+      message: 'Your session has been revoked by Amygdala. Please sign in again.',
+      code: 'SESSION_REVOKED',
+    });
+  });
+
+  it('clears session immediately on 403 USER_BLOCKED_BY_AMYGDALA', async () => {
+    setMemoryAccessToken('blocked_jwt');
+    const expiredSpy = vi.fn();
+    setOnSessionExpired(expiredSpy);
+
+    const fetchMock = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          error: 'This user has been blocked by Amygdala.',
+          code: 'USER_BLOCKED_BY_AMYGDALA',
+        }),
+        { status: 403, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(amygdalaAuthFetch('/api/auth/me')).rejects.toThrow(
+      'This user has been blocked by Amygdala.',
+    );
+    expect(getMemoryAccessToken()).toBeNull();
+    expect(expiredSpy).toHaveBeenCalledWith({
+      message: 'This user has been blocked by Amygdala.',
+      code: 'USER_BLOCKED_BY_AMYGDALA',
+    });
+  });
+
+  it('rethrows USER_BLOCKED_BY_AMYGDALA from restoreAmygdalaSession instead of swallowing it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        return new Response(
+          JSON.stringify({
+            error: 'This user has been blocked by Amygdala.',
+            code: 'USER_BLOCKED_BY_AMYGDALA',
+          }),
+          { status: 403, headers: { 'content-type': 'application/json' } },
+        );
+      }),
+    );
+
+    await expect(restoreAmygdalaSession()).rejects.toMatchObject({
+      status: 403,
+      code: 'USER_BLOCKED_BY_AMYGDALA',
+    });
+  });
+
+  it('requires name and always sends trimmed name on signupWithAmygdala', async () => {
+    await expect(
+      signupWithAmygdala({
+        email: 'reader@example.com',
+        password: 'password123',
+        name: '   ',
+        turnstileToken: 'tok',
+      }),
+    ).rejects.toThrow('Please enter your name.');
+
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body ?? '{}'))).toEqual({
+        email: 'reader@example.com',
+        password: 'password123',
+        name: 'Yaswanth',
+        turnstileToken: 'tok',
+      });
+      return new Response(
+        JSON.stringify({
+          accessToken: 'jwt_1',
+          user: {
+            id: 'u1',
+            email: 'reader@example.com',
+            name: 'Yaswanth',
+            email_verified: false,
+            mfa_enabled: false,
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await signupWithAmygdala({
+      email: 'reader@example.com',
+      password: 'password123',
+      name: '  Yaswanth  ',
+      turnstileToken: 'tok',
+    });
+    expect(res.user.name).toBe('Yaswanth');
   });
 });

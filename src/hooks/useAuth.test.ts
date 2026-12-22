@@ -152,4 +152,150 @@ describe('useAuth same-tab verification return', () => {
     });
     expect(window.location.hash).toBe('');
   });
+
+  it('surfaces USER_BLOCKED_BY_AMYGDALA on startup and clears session state', async () => {
+    vi.spyOn(envModule, 'getEnvConfig').mockReturnValue({
+      supabaseUrl: 'https://proj.supabase.co',
+      supabaseAnonKey: 'anon_test',
+      isConfigured: true,
+    });
+    const mockSb = makeMockSupabase();
+    vi.spyOn(supabaseModule, 'getSupabaseClient').mockReturnValue(
+      mockSb as unknown as ReturnType<typeof supabaseModule.getSupabaseClient>,
+    );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/auth/config') {
+          return new Response(JSON.stringify({ appName: 'Amygdala', turnstileSiteKey: 'k' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url === '/api/auth/refresh') {
+          return new Response(
+            JSON.stringify({
+              error: 'This user has been blocked by Amygdala.',
+              code: 'USER_BLOCKED_BY_AMYGDALA',
+            }),
+            { status: 403, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      }),
+    );
+
+    const { result } = renderHook(() => useAuth());
+
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+
+    expect(result.current.amygdalaUser).toBeNull();
+    expect(result.current.error).toBe('This user has been blocked by Amygdala.');
+    expect(mockSb.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+  });
+
+  it('validates active session via /api/auth/me on tab focus and logs out when revoked', async () => {
+    vi.spyOn(envModule, 'getEnvConfig').mockReturnValue({
+      supabaseUrl: 'https://proj.supabase.co',
+      supabaseAnonKey: 'anon_test',
+      isConfigured: true,
+    });
+    const mockSb = makeMockSupabase();
+    vi.spyOn(supabaseModule, 'getSupabaseClient').mockReturnValue(
+      mockSb as unknown as ReturnType<typeof supabaseModule.getSupabaseClient>,
+    );
+
+    let nowMs = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+
+    let meCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/auth/config') {
+          return new Response(JSON.stringify({ appName: 'Amygdala', turnstileSiteKey: 'k' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url === '/api/auth/refresh') {
+          return new Response(
+            JSON.stringify({
+              accessToken: 'jwt_active',
+              user: {
+                id: 'amyg_1',
+                email: 'oauth@example.com',
+                name: 'Initial Name',
+                email_verified: true,
+                mfa_enabled: false,
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url === '/api/auth/supabase-session') {
+          return new Response(
+            JSON.stringify({
+              status: 'linked',
+              supabaseUserId: 'sb_1',
+              session: {
+                access_token: 'sb_a',
+                refresh_token: 'sb_r',
+                user_id: 'sb_1',
+                email: 'oauth@example.com',
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url === '/api/auth/me') {
+          meCalls += 1;
+          if (meCalls === 1) {
+            return new Response(
+              JSON.stringify({
+                id: 'amyg_1',
+                email: 'oauth@example.com',
+                name: 'Synced OAuth Name',
+                email_verified: true,
+                mfa_enabled: false,
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          }
+          return new Response(
+            JSON.stringify({ error: 'Revoked', code: 'SESSION_REVOKED' }),
+            { status: 401, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      }),
+    );
+
+    const { result } = renderHook(() => useAuth());
+
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+    expect(result.current.amygdalaUser?.name).toBe('Initial Name');
+
+    nowMs += 15_000;
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => {
+      expect(result.current.amygdalaUser?.name).toBe('Synced OAuth Name');
+    });
+
+    nowMs += 15_000;
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => {
+      expect(result.current.amygdalaUser).toBeNull();
+    });
+    expect(result.current.error).toBe(
+      'Your session has been revoked by Amygdala. Please sign in again.',
+    );
+  });
 });
