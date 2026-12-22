@@ -183,29 +183,6 @@ describe('AuthScreen', () => {
     expect(onOAuth).toHaveBeenNthCalledWith(2, 'github');
   });
 
-  it('renders and submits the 6-digit MFA verification challenge', async () => {
-    const user = userEvent.setup();
-    const onVerifyMfa = vi.fn().mockResolvedValue(true);
-
-    render(
-      <AuthScreen
-        error={null}
-        notice={null}
-        mfaChallenge={{ mfaToken: 'mfa_tok_1', email: 'reader@example.com' }}
-        onSignIn={vi.fn()}
-        onSignUp={vi.fn()}
-        onVerifyMfa={onVerifyMfa}
-        onCancelMfa={vi.fn()}
-        onClearMessages={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByText('Two-factor verification')).toBeInTheDocument();
-    await user.type(screen.getByLabelText('6-digit verification code'), '654321');
-    await user.click(screen.getByRole('button', { name: /Verify & sign in/i }));
-    expect(onVerifyMfa).toHaveBeenCalledWith('654321');
-  });
-
   it('handles forgot-password and reset-password flows', async () => {
     const user = userEvent.setup();
     const onRequestPasswordReset = vi.fn().mockResolvedValue(true);

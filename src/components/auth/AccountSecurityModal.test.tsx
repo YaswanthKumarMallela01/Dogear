@@ -83,9 +83,6 @@ describe('AccountSecurityModal saved meanings tab', () => {
         onOpenBook={onOpenBook}
         onClose={vi.fn()}
         onUpdateName={vi.fn()}
-        onEnrollMfa={vi.fn()}
-        onConfirmMfaEnrollment={vi.fn()}
-        onDisableMfa={vi.fn()}
         onDeleteAccount={vi.fn()}
       />,
     );

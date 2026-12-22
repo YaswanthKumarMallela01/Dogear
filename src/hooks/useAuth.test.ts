@@ -304,7 +304,7 @@ describe('useAuth same-tab verification return', () => {
     expect(result.current.errorCode).toBe('SESSION_REVOKED');
   });
 
-  it('transitions smoothly through login OTP -> MFA -> authenticated session and supports resend', async () => {
+  it('transitions smoothly through login OTP resend -> verify -> authenticated session without authenticator MFA', async () => {
     vi.spyOn(envModule, 'getEnvConfig').mockReturnValue({
       supabaseUrl: 'https://proj.supabase.co',
       supabaseAnonKey: 'anon_test',
@@ -349,19 +349,13 @@ describe('useAuth same-tab verification return', () => {
         }
         if (url === '/api/auth/login/verify-otp') {
           return new Response(
-            JSON.stringify({ mfaRequired: true, mfaToken: 'mfa_tok_after_otp' }),
-            { status: 200, headers: { 'content-type': 'application/json' } },
-          );
-        }
-        if (url === '/api/auth/mfa/verify') {
-          return new Response(
             JSON.stringify({
               accessToken: 'jwt_done',
               user: {
                 id: 'amyg_1',
                 email: 'reader@example.com',
                 email_verified: true,
-                mfa_enabled: true,
+                mfa_enabled: false,
               },
             }),
             { status: 200, headers: { 'content-type': 'application/json' } },
@@ -405,13 +399,7 @@ describe('useAuth same-tab verification return', () => {
     await act(async () => {
       await result.current.verifyOtpCode('123456');
     });
-    expect(result.current.mfaChallenge?.mfaToken).toBe('mfa_tok_after_otp');
-    expect(result.current.otpChallenge).toBeNull();
-
-    await act(async () => {
-      await result.current.verifyLoginMfa('654321');
-    });
     expect(result.current.amygdalaUser?.email).toBe('reader@example.com');
-    expect(result.current.mfaChallenge).toBeNull();
+    expect(result.current.otpChallenge).toBeNull();
   });
 });

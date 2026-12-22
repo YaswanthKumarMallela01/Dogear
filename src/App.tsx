@@ -101,7 +101,6 @@ export function App() {
         initialTurnstileToken={auth.initialTurnstileToken}
         initialAuthDraft={auth.initialAuthDraft}
         otpChallenge={auth.otpChallenge}
-        mfaChallenge={auth.mfaChallenge}
         initialResetToken={auth.initialResetToken}
         onThemeChange={(next) => void handleThemeChange(next, false)}
         onSignIn={auth.signIn}
@@ -112,8 +111,6 @@ export function App() {
         onVerifyOtp={auth.verifyOtpCode}
         onResendOtp={auth.resendOtpCode}
         onCancelOtp={auth.cancelOtpChallenge}
-        onVerifyMfa={auth.verifyLoginMfa}
-        onCancelMfa={auth.cancelMfaChallenge}
         onOAuth={auth.startOAuth}
         onRequestPasswordReset={auth.requestPasswordReset}
         onConfirmPasswordReset={auth.confirmPasswordReset}
@@ -176,9 +173,6 @@ export function App() {
         setView('stats');
       }}
       onUpdateProfileName={auth.updateProfileName}
-      onEnrollMfa={auth.enrollMfa}
-      onConfirmMfaEnrollment={auth.confirmMfaEnrollment}
-      onDisableMfa={auth.disableUserMfa}
       onDeleteAccount={auth.deleteAccount}
       onSignOut={async () => {
         setActiveBook(null);

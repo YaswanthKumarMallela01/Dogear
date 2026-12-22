@@ -61,11 +61,6 @@ export interface AuthSessionResult {
   bridgeError?: { code: string; error: string };
 }
 
-export interface MfaEnrollResult {
-  qrCode: string;
-  secret: string;
-}
-
 export interface SupabaseMintedSession {
   access_token: string;
   refresh_token: string;
@@ -534,38 +529,6 @@ export async function resendSignupOtpChallenge(signupOtpToken: string): Promise<
   return publicAuthPost<OtpResendResponse>('/api/auth/signup/resend-otp', { signupOtpToken });
 }
 
-export async function verifyMfaLoginChallenge(params: {
-  mfaToken: string;
-  code: string;
-}): Promise<AuthSessionResult> {
-  const response = await fetch('/api/auth/mfa/verify', {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${params.mfaToken}`,
-    },
-    body: JSON.stringify({ code: params.code, mfaToken: params.mfaToken }),
-  });
-  const data = await parseJsonPayload(response);
-  if (!response.ok || typeof data.accessToken !== 'string') {
-    throw new AmygdalaHttpError(
-      response.status,
-      mapFriendlyHttpError(response.status, data.error as string | undefined),
-      data.code as string | undefined,
-    );
-  }
-  setMemoryAccessToken(data.accessToken);
-  if ('expiresAt' in data) {
-    setSessionExpiresAt(data.expiresAt as string | number | null);
-  }
-  return {
-    accessToken: data.accessToken,
-    user: data.user as AmygdalaUser,
-    ...(data.expiresAt !== undefined ? { expiresAt: data.expiresAt as string | number | null } : {}),
-  };
-}
-
 export async function restoreAmygdalaSession(options?: {
   includeBridge?: boolean;
   currentSupabaseUserId?: string | null;
@@ -674,21 +637,6 @@ export async function updateAmygdalaProfileName(name: string): Promise<AmygdalaU
 export async function deleteAmygdalaAccount(): Promise<void> {
   await amygdalaAuthFetch('/api/auth/me', { method: 'DELETE' });
   setMemoryAccessToken(null);
-}
-
-export async function enrollAmygdalaMfa(): Promise<MfaEnrollResult> {
-  return amygdalaAuthFetch<MfaEnrollResult>('/api/auth/mfa/enroll', { method: 'POST' });
-}
-
-export async function verifyAmygdalaMfaEnrollment(code: string): Promise<void> {
-  await amygdalaAuthFetch('/api/auth/mfa/verify', {
-    method: 'POST',
-    body: JSON.stringify({ code }),
-  });
-}
-
-export async function disableAmygdalaMfa(): Promise<void> {
-  await amygdalaAuthFetch('/api/auth/mfa/enroll', { method: 'DELETE' });
 }
 
 export function buildOAuthRedirectUrl(provider: 'google' | 'github'): string {

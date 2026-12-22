@@ -249,12 +249,11 @@ function buildChallengeOrSessionResponse(
   if (data.mfaRequired === true && typeof data.mfaToken === 'string') {
     return jsonResponse(
       {
-        mfaRequired: true,
-        mfaToken: data.mfaToken,
-        ...(data.projectName !== undefined ? { projectName: data.projectName } : {}),
-        ...(data.maskedEmail !== undefined ? { maskedEmail: data.maskedEmail } : {}),
+        error:
+          'Authenticator app verification is disabled in Dogear. Disable TOTP 2FA in Amygdala and use Email OTP verification instead.',
+        code: 'MFA_NOT_SUPPORTED',
       },
-      200,
+      400,
     );
   }
 
@@ -819,63 +818,6 @@ export async function handleAuthRequest(
       return jsonResponse(upstream.data ?? { ok: true }, 200);
     }
 
-    // 9. MFA verify (accepts Bearer mfaToken during login challenge OR Bearer accessToken during enrollment)
-    if (subPath === '/mfa/verify' && method === 'POST') {
-      const body = await parseBodyJson(request);
-      const bearer =
-        extractBearerToken(request) ||
-        (typeof body.mfaToken === 'string' ? body.mfaToken.trim() : '');
-
-      if (!bearer) {
-        return jsonResponse({ error: 'Missing MFA or access token.' }, 401);
-      }
-
-      const forwardBody: Record<string, unknown> = { code: body.code };
-      if (typeof body.mfaToken === 'string' && body.mfaToken.trim()) {
-        forwardBody.mfaToken = body.mfaToken.trim();
-      }
-
-      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/mfa/verify`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-api-key': apiKey,
-          authorization: `Bearer ${bearer}`,
-        },
-        body: JSON.stringify(forwardBody),
-      });
-
-      if (!upstream.ok || !upstream.data) {
-        const errBody = formatUpstreamError(upstream.status, upstream.data);
-        const headers: Record<string, string> = {};
-        if (errBody.code === USER_BLOCKED_CODE || errBody.code === SESSION_REVOKED_CODE) {
-          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
-        }
-        return jsonResponse(errBody, upstream.status, headers);
-      }
-
-      const accessToken = upstream.data.accessToken as string | undefined;
-      const refreshToken = upstream.data.refreshToken as string | undefined;
-      const headers: Record<string, string> = {};
-      if (refreshToken) {
-        headers['set-cookie'] = buildRefreshCookieHeader(refreshToken, https);
-      }
-
-      if (accessToken) {
-        return jsonResponse(
-          {
-            accessToken,
-            user: upstream.data.user,
-            ...(upstream.data.expiresAt !== undefined ? { expiresAt: upstream.data.expiresAt } : {}),
-          },
-          200,
-          headers,
-        );
-      }
-
-      return jsonResponse(upstream.data, 200, headers);
-    }
-
     // Authenticated routes below verify the Amygdala RS256 JWT locally using cached JWKS first.
     const bearerToken = extractBearerToken(request);
     if (!bearerToken) {
@@ -889,26 +831,7 @@ export async function handleAuthRequest(
       return jsonResponse({ error: 'Invalid or expired access token.' }, 401);
     }
 
-    // 10. MFA Enrollment & Disable
-    if (subPath === '/mfa/enroll' && (method === 'POST' || method === 'DELETE')) {
-      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/mfa/enroll`, {
-        method,
-        headers: {
-          'x-api-key': apiKey,
-          authorization: `Bearer ${bearerToken}`,
-        },
-      });
-
-      if (!upstream.ok) {
-        return jsonResponse(
-          { error: normalizeStatusMessage(upstream.status, upstream.data?.error as string) },
-          upstream.status,
-        );
-      }
-      return jsonResponse(upstream.data ?? { ok: true }, 200);
-    }
-
-    // 11. Current user profile (/me GET, PATCH, DELETE)
+    // 9. Current user profile (/me GET, PATCH, DELETE)
     if (subPath === '/me' && (method === 'GET' || method === 'PATCH' || method === 'DELETE')) {
       const body = method === 'PATCH' ? await parseBodyJson(request) : undefined;
       const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/me`, {

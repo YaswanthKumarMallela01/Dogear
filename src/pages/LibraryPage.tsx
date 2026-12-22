@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { BookOpen, Flame, Loader2, LogOut, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
-import type { AmygdalaUser, MfaEnrollResult } from '../lib/amygdalaClient';
+import type { AmygdalaUser } from '../lib/amygdalaClient';
 import { AccountSecurityModal } from '../components/auth/AccountSecurityModal';
 import { computeStreaks } from '../lib/habitStats';
 import {
@@ -30,9 +30,6 @@ interface LibraryPageProps {
   onOpenBook: (book: BookWithProgress) => void;
   onOpenStats: (books: BookWithProgress[]) => void;
   onUpdateProfileName?: (name: string) => Promise<void>;
-  onEnrollMfa?: () => Promise<MfaEnrollResult>;
-  onConfirmMfaEnrollment?: (code: string) => Promise<void>;
-  onDisableMfa?: () => Promise<void>;
   onDeleteAccount?: () => Promise<void>;
   onSignOut: () => Promise<void>;
 }
@@ -45,9 +42,6 @@ export function LibraryPage({
   onOpenBook,
   onOpenStats,
   onUpdateProfileName,
-  onEnrollMfa,
-  onConfirmMfaEnrollment,
-  onDisableMfa,
   onDeleteAccount,
   onSignOut,
 }: LibraryPageProps) {
@@ -218,12 +212,7 @@ export function LibraryPage({
               <span>Upload PDF</span>
             </button>
 
-            {amygdalaUser &&
-              onUpdateProfileName &&
-              onEnrollMfa &&
-              onConfirmMfaEnrollment &&
-              onDisableMfa &&
-              onDeleteAccount && (
+            {amygdalaUser && onUpdateProfileName && onDeleteAccount && (
                 <button
                   type="button"
                   onClick={() => setShowAccountModal(true)}
@@ -425,9 +414,6 @@ export function LibraryPage({
       {showAccountModal &&
         amygdalaUser &&
         onUpdateProfileName &&
-        onEnrollMfa &&
-        onConfirmMfaEnrollment &&
-        onDisableMfa &&
         onDeleteAccount && (
           <AccountSecurityModal
             amygdalaUser={amygdalaUser}
@@ -439,9 +425,6 @@ export function LibraryPage({
             }}
             onClose={() => setShowAccountModal(false)}
             onUpdateName={onUpdateProfileName}
-            onEnrollMfa={onEnrollMfa}
-            onConfirmMfaEnrollment={onConfirmMfaEnrollment}
-            onDisableMfa={onDisableMfa}
             onDeleteAccount={onDeleteAccount}
           />
         )}
