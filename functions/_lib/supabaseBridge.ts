@@ -174,18 +174,22 @@ export async function bridgeAmygdalaToSupabase(params: {
       };
     }
 
-    const { data: sbUserRes, error: sbUserErr } = await admin.auth.admin.getUserById(
-      existingLink.supabase_user_id,
-    );
-    if (sbUserErr || !sbUserRes.user?.email) {
-      throw new BridgeHttpError(
-        500,
-        'LINKED_USER_MISSING',
-        sbUserErr?.message ?? 'Linked Supabase account could not be loaded.',
+    let linkEmail = existingLink.email?.trim() ?? '';
+    if (!linkEmail) {
+      const { data: sbUserRes, error: sbUserErr } = await admin.auth.admin.getUserById(
+        existingLink.supabase_user_id,
       );
+      if (sbUserErr || !sbUserRes.user?.email) {
+        throw new BridgeHttpError(
+          500,
+          'LINKED_USER_MISSING',
+          sbUserErr?.message ?? 'Linked Supabase account could not be loaded.',
+        );
+      }
+      linkEmail = sbUserRes.user.email;
     }
 
-    const session = await mintSupabaseSessionForEmail(admin, anon, sbUserRes.user.email);
+    const session = await mintSupabaseSessionForEmail(admin, anon, linkEmail);
     return {
       status: 'linked',
       supabaseUserId: session.user_id,

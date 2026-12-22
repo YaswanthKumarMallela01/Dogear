@@ -6,10 +6,12 @@ import { AccountSecurityModal } from '../components/auth/AccountSecurityModal';
 import { computeStreaks } from '../lib/habitStats';
 import {
   fetchBooksWithProgress,
+  readCachedBooks,
   updateBookMetadata,
+  writeCachedBooks,
   type BookWithProgress,
 } from '../lib/libraryApi';
-import { hasCachedPdf } from '../lib/pdfCache';
+import { getCachedBookIds } from '../lib/pdfCache';
 import { fetchReadingSessions } from '../lib/sessionsApi';
 import { createDefaultUserSettings, fetchUserSettings } from '../lib/settingsApi';
 import { BookCard } from '../components/library/BookCard';
@@ -49,11 +51,11 @@ export function LibraryPage({
   onDeleteAccount,
   onSignOut,
 }: LibraryPageProps) {
-  const [books, setBooks] = useState<BookWithProgress[]>([]);
+  const [books, setBooks] = useState<BookWithProgress[]>(() => readCachedBooks(user.id));
   const [sessions, setSessions] = useState<ReadingSession[]>([]);
   const [settings, setSettings] = useState<UserSettings>(() => createDefaultUserSettings(user.id));
   const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => readCachedBooks(user.id).length === 0);
   const [error, setError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -75,46 +77,38 @@ export function LibraryPage({
     [books],
   );
 
-  const refreshCachedFlags = useCallback(
-    async (items: BookWithProgress[]) => {
-      const checks = await Promise.all(
-        items.map(async (b) => ((await hasCachedPdf(user.id, b.id)) ? b.id : null)),
-      );
-      setCachedIds(new Set(checks.filter((id): id is string => id !== null)));
-    },
-    [user.id],
-  );
+  const refreshCachedFlags = useCallback(async () => {
+    const ids = await getCachedBookIds(user.id);
+    setCachedIds(ids);
+  }, [user.id]);
 
   const loadLibrary = useCallback(async () => {
     setError(null);
-    setLoading(true);
+    if (books.length === 0) {
+      setLoading(true);
+    }
     try {
       const items = await fetchBooksWithProgress(user.id);
       setBooks(items);
-      await refreshCachedFlags(items);
+      writeCachedBooks(user.id, items);
+      void refreshCachedFlags();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to load your library.');
     } finally {
       setLoading(false);
     }
-  }, [refreshCachedFlags, user.id]);
+  }, [books.length, refreshCachedFlags, user.id]);
 
   useEffect(() => {
     let active = true;
 
-    Promise.all([
-      fetchBooksWithProgress(user.id),
-      fetchReadingSessions(user.id).catch(() => [] as ReadingSession[]),
-      fetchUserSettings(user.id).catch(() => createDefaultUserSettings(user.id)),
-    ])
-      .then(async ([items, loadedSessions, loadedSettings]) => {
+    // Fetch books first and unblock rendering immediately without waiting on sessions, settings, or IndexedDB.
+    fetchBooksWithProgress(user.id)
+      .then((items) => {
         if (!active) return;
         setBooks(items);
-        setSessions(loadedSessions);
-        setSettings(loadedSettings);
-        onThemeChange?.(loadedSettings.theme, false);
-        await refreshCachedFlags(items);
-        if (active) setLoading(false);
+        writeCachedBooks(user.id, items);
+        setLoading(false);
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -122,10 +116,28 @@ export function LibraryPage({
         setLoading(false);
       });
 
+    void getCachedBookIds(user.id).then((ids) => {
+      if (active) setCachedIds(ids);
+    });
+
+    void fetchReadingSessions(user.id)
+      .then((loadedSessions) => {
+        if (active) setSessions(loadedSessions);
+      })
+      .catch(() => null);
+
+    void fetchUserSettings(user.id)
+      .then((loadedSettings) => {
+        if (!active) return;
+        setSettings(loadedSettings);
+        onThemeChange?.(loadedSettings.theme, false);
+      })
+      .catch(() => null);
+
     return () => {
       active = false;
     };
-  }, [onThemeChange, refreshCachedFlags, user.id]);
+  }, [onThemeChange, user.id]);
 
   const streaks = useMemo(
     () =>
@@ -352,7 +364,11 @@ export function LibraryPage({
           currentUsedBytes={usedBytes}
           onClose={() => setShowUpload(false)}
           onUploaded={(created) => {
-            setBooks((prev) => [created, ...prev]);
+            setBooks((prev) => {
+              const next = [created, ...prev];
+              writeCachedBooks(user.id, next);
+              return next;
+            });
             setCachedIds((prev) => new Set(prev).add(created.id));
             setShowUpload(false);
           }}
@@ -373,11 +389,13 @@ export function LibraryPage({
               nextAuthor: updated.author,
               undone: false,
             });
-            setBooks((prev) =>
-              prev.map((item) =>
+            setBooks((prev) => {
+              const next = prev.map((item) =>
                 item.id === updated.id ? { ...updated, progress: item.progress } : item,
-              ),
-            );
+              );
+              writeCachedBooks(user.id, next);
+              return next;
+            });
             setEditingBook(null);
           }}
         />
@@ -389,7 +407,11 @@ export function LibraryPage({
           book={deletingBook}
           onClose={() => setDeletingBook(null)}
           onDeleted={(bookId) => {
-            setBooks((prev) => prev.filter((item) => item.id !== bookId));
+            setBooks((prev) => {
+              const next = prev.filter((item) => item.id !== bookId);
+              writeCachedBooks(user.id, next);
+              return next;
+            });
             setCachedIds((prev) => {
               const next = new Set(prev);
               next.delete(bookId);

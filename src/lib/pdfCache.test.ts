@@ -3,6 +3,7 @@ import {
   buildPdfCacheKey,
   clearAllCachedPdfs,
   deleteCachedPdf,
+  getCachedBookIds,
   getCachedPdf,
   hasCachedPdf,
   setCachedPdf,
@@ -46,6 +47,7 @@ function createInMemoryIdbFactory(): IDBFactory {
         objectStore: () => ({
           get: (key: string) => makeRequest(() => storeMap.get(key)),
           getKey: (key: string) => makeRequest(() => (storeMap.has(key) ? key : undefined)),
+          getAllKeys: () => makeRequest(() => Array.from(storeMap.keys())),
           put: (value: CachedPdfEntry) =>
             makeRequest(() => {
               storeMap.set(value.cacheKey, value);
@@ -107,6 +109,8 @@ describe('pdfCache', () => {
     await setCachedPdf('user-1', 'book-2', bytes, fakeIdb);
 
     expect(await hasCachedPdf('USER-1', 'BOOK-1', fakeIdb)).toBe(true);
+    const ids = await getCachedBookIds('USER-1', fakeIdb);
+    expect(Array.from(ids).sort()).toEqual(['book-1', 'book-2']);
     const loaded = await getCachedPdf('user-1', 'book-1', fakeIdb);
     expect(loaded?.byteLength).toBe(4);
 

@@ -10,6 +10,54 @@ export interface BookWithProgress extends Book {
   progress: ReadingProgress | null;
 }
 
+const BOOKS_CACHE_PREFIX = 'dogear:books_cache:';
+
+export function readCachedBooks(userId: string): BookWithProgress[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(`${BOOKS_CACHE_PREFIX}${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as BookWithProgress[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeCachedBooks(userId: string, books: BookWithProgress[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  const key = `${BOOKS_CACHE_PREFIX}${userId}`;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(books));
+  } catch {
+    // Fallback without cover data URLs if localStorage quota is tight.
+    try {
+      const compact = books.map((b) => ({ ...b, coverDataUrl: null }));
+      window.localStorage.setItem(key, JSON.stringify(compact));
+    } catch {
+      // Ignore quota failures cleanly.
+    }
+  }
+}
+
+export function clearAllCachedBooks(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith(BOOKS_CACHE_PREFIX)) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage cleanup issues.
+  }
+}
+
 interface BookRow {
   id: string;
   user_id: string;

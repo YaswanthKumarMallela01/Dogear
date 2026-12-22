@@ -99,6 +99,42 @@ export async function hasCachedPdf(
   });
 }
 
+/**
+ * Reads all cached book IDs for a user in a single IndexedDB open/transaction.
+ */
+export async function getCachedBookIds(
+  userId: string,
+  factory?: IDBFactory,
+): Promise<Set<string>> {
+  const db = await openCacheDatabase(factory);
+  if (!db) return new Set();
+  const prefix = `${userId.toLowerCase()}:`;
+
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.getAllKeys();
+
+      req.onsuccess = () => {
+        const result = new Set<string>();
+        for (const key of req.result ?? []) {
+          if (typeof key === 'string' && key.startsWith(prefix)) {
+            result.add(key.slice(prefix.length));
+          }
+        }
+        resolve(result);
+      };
+      req.onerror = () => resolve(new Set());
+      tx.oncomplete = () => db.close();
+      tx.onerror = () => db.close();
+    } catch {
+      db.close();
+      resolve(new Set());
+    }
+  });
+}
+
 export async function setCachedPdf(
   userId: string,
   bookId: string,
