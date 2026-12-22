@@ -11,6 +11,7 @@ import {
   setOnSessionExpired,
   setSessionExpiresAt,
   signupWithAmygdala,
+  verifyLoginOtpChallenge,
 } from './amygdalaClient';
 
 describe('amygdalaClient', () => {
@@ -200,7 +201,7 @@ describe('amygdalaClient', () => {
       name: '  Yaswanth  ',
       turnstileToken: 'tok',
     });
-    expect(res.user.name).toBe('Yaswanth');
+    expect('user' in res && res.user.name).toBe('Yaswanth');
   });
 
   it('stores expiresAt and automatically logs out when expiry timer fires', async () => {
@@ -241,5 +242,49 @@ describe('amygdalaClient', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('handles otpRequired on login and transitions cleanly to MFA or session after verify', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = input.toString();
+      if (url === '/api/auth/login') {
+        return new Response(
+          JSON.stringify({
+            otpRequired: true,
+            otpToken: 'otp_1',
+            projectName: 'Dogear',
+            maskedEmail: 'r***@example.com',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url === '/api/auth/login/verify-otp') {
+        return new Response(
+          JSON.stringify({
+            mfaRequired: true,
+            mfaToken: 'mfa_2',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const loginRes = await loginWithAmygdala({ email: 'r@example.com', password: 'password123' });
+    expect(loginRes).toEqual({
+      otpRequired: true,
+      otpToken: 'otp_1',
+      projectName: 'Dogear',
+      maskedEmail: 'r***@example.com',
+    });
+    expect(getMemoryAccessToken()).toBeNull();
+
+    const otpRes = await verifyLoginOtpChallenge({ otpToken: 'otp_1', code: '123456' });
+    expect(otpRes).toEqual({
+      mfaRequired: true,
+      mfaToken: 'mfa_2',
+    });
+    expect(getMemoryAccessToken()).toBeNull();
   });
 });

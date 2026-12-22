@@ -232,6 +232,53 @@ function toBridgeConfig(env: ServerAuthEnv) {
   };
 }
 
+function buildChallengeOrSessionResponse(
+  data: Record<string, unknown>,
+  https: boolean,
+  missingTokenMessage: string,
+): Response {
+  if (data.otpRequired === true) {
+    const challenge: Record<string, unknown> = { otpRequired: true };
+    for (const [key, value] of Object.entries(data)) {
+      if (key === 'refreshToken' || key === 'otpRequired') continue;
+      challenge[key] = value;
+    }
+    return jsonResponse(challenge, 200);
+  }
+
+  if (data.mfaRequired === true && typeof data.mfaToken === 'string') {
+    return jsonResponse(
+      {
+        mfaRequired: true,
+        mfaToken: data.mfaToken,
+        ...(data.projectName !== undefined ? { projectName: data.projectName } : {}),
+        ...(data.maskedEmail !== undefined ? { maskedEmail: data.maskedEmail } : {}),
+      },
+      200,
+    );
+  }
+
+  const accessToken = data.accessToken as string | undefined;
+  const refreshToken = data.refreshToken as string | undefined;
+  if (!accessToken) {
+    return jsonResponse({ error: missingTokenMessage }, 502);
+  }
+
+  const headers: Record<string, string> = {};
+  if (refreshToken) {
+    headers['set-cookie'] = buildRefreshCookieHeader(refreshToken, https);
+  }
+  return jsonResponse(
+    {
+      accessToken,
+      user: data.user,
+      ...(data.expiresAt !== undefined ? { expiresAt: data.expiresAt } : {}),
+    },
+    200,
+    headers,
+  );
+}
+
 /**
  * Handles all /api/auth/* requests in both Cloudflare Pages Functions and Vite local dev middleware.
  */
@@ -334,7 +381,7 @@ export async function handleAuthRequest(
 
     const apiKey = getApiKey(env);
 
-    // 3. Signup
+    // 3. Signup (direct tokens, Email OTP challenge, or MFA challenge)
     if (subPath === '/signup' && method === 'POST') {
       const body = await parseBodyJson(request);
       const clientIp =
@@ -359,30 +406,66 @@ export async function handleAuthRequest(
         return jsonResponse(errBody, upstream.status, headers);
       }
 
-      const accessToken = upstream.data.accessToken as string | undefined;
-      const refreshToken = upstream.data.refreshToken as string | undefined;
-      const user = upstream.data.user;
-
-      if (!accessToken) {
-        return jsonResponse({ error: 'Signup response did not include an access token.' }, 502);
-      }
-
-      const headers: Record<string, string> = {};
-      if (refreshToken) {
-        headers['set-cookie'] = buildRefreshCookieHeader(refreshToken, https);
-      }
-      return jsonResponse(
-        {
-          accessToken,
-          user,
-          ...(upstream.data.expiresAt !== undefined ? { expiresAt: upstream.data.expiresAt } : {}),
-        },
-        200,
-        headers,
+      return buildChallengeOrSessionResponse(
+        upstream.data,
+        https,
+        'Signup response did not include an access token.',
       );
     }
 
-    // 4. Login (direct tokens or MFA challenge)
+    // 3b. Signup Email OTP verify & resend
+    if (subPath === '/signup/verify-otp' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/signup/verify-otp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          signupOtpToken: body.signupOtpToken,
+          code: body.code,
+        }),
+      });
+
+      if (!upstream.ok || !upstream.data) {
+        const errBody = formatUpstreamError(upstream.status, upstream.data);
+        const headers: Record<string, string> = {};
+        if (errBody.code === USER_BLOCKED_CODE || errBody.code === SESSION_REVOKED_CODE) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
+        return jsonResponse(errBody, upstream.status, headers);
+      }
+
+      return buildChallengeOrSessionResponse(
+        upstream.data,
+        https,
+        'Signup verification response did not include an access token.',
+      );
+    }
+
+    if (subPath === '/signup/resend-otp' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/signup/resend-otp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          signupOtpToken: body.signupOtpToken,
+        }),
+      });
+
+      if (!upstream.ok || !upstream.data) {
+        const errBody = formatUpstreamError(upstream.status, upstream.data);
+        return jsonResponse(errBody, upstream.status);
+      }
+
+      return jsonResponse(upstream.data, 200);
+    }
+
+    // 4. Login (direct tokens, Email OTP challenge, or MFA challenge)
     if (subPath === '/login' && method === 'POST') {
       const body = await parseBodyJson(request);
       const clientIp =
@@ -407,37 +490,96 @@ export async function handleAuthRequest(
         return jsonResponse(errBody, upstream.status, headers);
       }
 
-      if (upstream.data.mfaRequired && typeof upstream.data.mfaToken === 'string') {
-        return jsonResponse(
-          {
-            mfaRequired: true,
-            mfaToken: upstream.data.mfaToken,
-          },
-          200,
-        );
-      }
-
-      const accessToken = upstream.data.accessToken as string | undefined;
-      const refreshToken = upstream.data.refreshToken as string | undefined;
-      const user = upstream.data.user;
-
-      if (!accessToken) {
-        return jsonResponse({ error: 'Login response did not include an access token.' }, 502);
-      }
-
-      const headers: Record<string, string> = {};
-      if (refreshToken) {
-        headers['set-cookie'] = buildRefreshCookieHeader(refreshToken, https);
-      }
-      return jsonResponse(
-        {
-          accessToken,
-          user,
-          ...(upstream.data.expiresAt !== undefined ? { expiresAt: upstream.data.expiresAt } : {}),
-        },
-        200,
-        headers,
+      return buildChallengeOrSessionResponse(
+        upstream.data,
+        https,
+        'Login response did not include an access token.',
       );
+    }
+
+    // 4b. Login Email OTP verify & resend
+    if (subPath === '/login/verify-otp' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/login/verify-otp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          otpToken: body.otpToken,
+          code: body.code,
+        }),
+      });
+
+      if (!upstream.ok || !upstream.data) {
+        const errBody = formatUpstreamError(upstream.status, upstream.data);
+        const headers: Record<string, string> = {};
+        if (errBody.code === USER_BLOCKED_CODE || errBody.code === SESSION_REVOKED_CODE) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
+        return jsonResponse(errBody, upstream.status, headers);
+      }
+
+      return buildChallengeOrSessionResponse(
+        upstream.data,
+        https,
+        'OTP verification response did not include an access token.',
+      );
+    }
+
+    if (subPath === '/login/resend-otp' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/login/resend-otp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          otpToken: body.otpToken,
+        }),
+      });
+
+      if (!upstream.ok || !upstream.data) {
+        const errBody = formatUpstreamError(upstream.status, upstream.data);
+        return jsonResponse(errBody, upstream.status);
+      }
+
+      return jsonResponse(upstream.data, 200);
+    }
+
+    // 4c. Standalone in-app OTP verification routes (optional pass-through)
+    if (
+      (subPath === '/otp/request' || subPath === '/otp/verify' || subPath === '/otp/resend') &&
+      method === 'POST'
+    ) {
+      const body = await parseBodyJson(request);
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth${subPath}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify(body),
+      });
+
+      if (!upstream.ok || !upstream.data) {
+        const errBody = formatUpstreamError(upstream.status, upstream.data);
+        return jsonResponse(errBody, upstream.status);
+      }
+
+      const refreshToken = upstream.data.refreshToken as string | undefined;
+      if (refreshToken) {
+        const sanitized: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(upstream.data)) {
+          if (k !== 'refreshToken') sanitized[k] = v;
+        }
+        return jsonResponse(sanitized, 200, {
+          'set-cookie': buildRefreshCookieHeader(refreshToken, https),
+        });
+      }
+      return jsonResponse(upstream.data, 200);
     }
 
     // 5. Silent token refresh using rotating HttpOnly cookie

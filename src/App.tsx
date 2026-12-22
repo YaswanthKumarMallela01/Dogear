@@ -100,6 +100,7 @@ export function App() {
         loginRequiresTurnstile={auth.loginRequiresTurnstile}
         initialTurnstileToken={auth.initialTurnstileToken}
         initialAuthDraft={auth.initialAuthDraft}
+        otpChallenge={auth.otpChallenge}
         mfaChallenge={auth.mfaChallenge}
         initialResetToken={auth.initialResetToken}
         onThemeChange={(next) => void handleThemeChange(next, false)}
@@ -108,6 +109,9 @@ export function App() {
         onVerifyPopup={auth.verifyWithPopup}
         onVerifyInTab={auth.verifyInTab}
         onClearTurnstileToken={auth.clearPendingTurnstileToken}
+        onVerifyOtp={auth.verifyOtpCode}
+        onResendOtp={auth.resendOtpCode}
+        onCancelOtp={auth.cancelOtpChallenge}
         onVerifyMfa={auth.verifyLoginMfa}
         onCancelMfa={auth.cancelMfaChallenge}
         onOAuth={auth.startOAuth}

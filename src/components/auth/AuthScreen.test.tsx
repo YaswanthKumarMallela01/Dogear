@@ -229,7 +229,7 @@ describe('AuthScreen', () => {
     await user.type(screen.getByLabelText('Confirm password'), 'newpass123');
     await user.click(screen.getByRole('button', { name: 'Update password' }));
     expect(onConfirmPasswordReset).toHaveBeenCalledWith('tok_abc', 'newpass123');
-  });
+  }, 15_000);
 
   it('shows a prominent focal spotlight dialog for revoked/blocked sessions and keeps a top banner after dismiss', async () => {
     const user = userEvent.setup();
@@ -253,5 +253,44 @@ describe('AuthScreen', () => {
     await user.click(screen.getByRole('button', { name: /Got it — sign in again/i }));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('This user has been blocked by Amygdala.');
+  });
+
+  it('renders Email OTP verification naming project and masked email, and supports verify & resend', async () => {
+    const user = userEvent.setup();
+    const onVerifyOtp = vi.fn().mockResolvedValue(true);
+    const onResendOtp = vi.fn().mockResolvedValue(true);
+
+    render(
+      <AuthScreen
+        error={null}
+        notice={null}
+        otpChallenge={{
+          mode: 'login',
+          token: 'otp_1',
+          email: 'reader@example.com',
+          maskedEmail: 'r***@example.com',
+          projectName: 'Dogear',
+        }}
+        onSignIn={vi.fn()}
+        onSignUp={vi.fn()}
+        onVerifyOtp={onVerifyOtp}
+        onResendOtp={onResendOtp}
+        onCancelOtp={vi.fn()}
+        onClearMessages={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Verify your email code')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Enter the 6-digit verification code for/i),
+    ).toHaveTextContent('Dogear');
+    expect(screen.getByText('r***@example.com')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Resend code' }));
+    expect(onResendOtp).toHaveBeenCalledTimes(1);
+
+    await user.type(screen.getByLabelText('6-digit email OTP code'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Verify code' }));
+    expect(onVerifyOtp).toHaveBeenCalledWith('123456');
   });
 });

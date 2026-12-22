@@ -11,10 +11,11 @@ import {
   KeyRound,
   Loader2,
   Mail,
+  MailCheck,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import type { MfaChallengeState } from '../../hooks/useAuth';
+import type { MfaChallengeState, OtpChallengeState } from '../../hooks/useAuth';
 import { TurnstileVerificationError, type PendingAuthDraft } from '../../lib/amygdalaTurnstile';
 import type { ReaderTheme } from '../../types/domain';
 import { ThemeToggle } from '../layout/ThemeToggle';
@@ -32,6 +33,7 @@ interface AuthScreenProps {
   loginRequiresTurnstile?: boolean;
   initialTurnstileToken?: string | null;
   initialAuthDraft?: PendingAuthDraft | null;
+  otpChallenge?: OtpChallengeState | null;
   mfaChallenge?: MfaChallengeState | null;
   initialResetToken?: string | null;
   onThemeChange?: (nextTheme: ReaderTheme) => void;
@@ -45,6 +47,9 @@ interface AuthScreenProps {
   onVerifyPopup?: () => Promise<string>;
   onVerifyInTab?: (draft: PendingAuthDraft) => void;
   onClearTurnstileToken?: () => void;
+  onVerifyOtp?: (code: string) => Promise<boolean>;
+  onResendOtp?: () => Promise<boolean>;
+  onCancelOtp?: () => void;
   onVerifyMfa?: (code: string) => Promise<boolean>;
   onCancelMfa?: () => void;
   onOAuth?: (provider: 'google' | 'github') => void;
@@ -61,6 +66,7 @@ export function AuthScreen({
   loginRequiresTurnstile = false,
   initialTurnstileToken = null,
   initialAuthDraft = null,
+  otpChallenge = null,
   mfaChallenge = null,
   initialResetToken = null,
   onThemeChange,
@@ -69,6 +75,9 @@ export function AuthScreen({
   onVerifyPopup,
   onVerifyInTab,
   onClearTurnstileToken,
+  onVerifyOtp,
+  onResendOtp,
+  onCancelOtp,
   onVerifyMfa,
   onCancelMfa,
   onOAuth,
@@ -84,6 +93,8 @@ export function AuthScreen({
   const [password, setPassword] = useState(initialAuthDraft?.password ?? '');
   const [showPassword, setShowPassword] = useState(false);
 
+  const [otpCode, setOtpCode] = useState('');
+  const [resendingOtp, setResendingOtp] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const [resetToken, setResetToken] = useState(initialResetToken ?? '');
   const [newPassword, setNewPassword] = useState('');
@@ -97,7 +108,9 @@ export function AuthScreen({
   const [dismissedSpotlightFor, setDismissedSpotlightFor] = useState<string | null>(null);
 
   const needsHumanCheck =
-    !mfaChallenge && (mode === 'signup' || (mode === 'signin' && loginRequiresTurnstile));
+    !otpChallenge &&
+    !mfaChallenge &&
+    (mode === 'signup' || (mode === 'signin' && loginRequiresTurnstile));
 
   const displayedError = localError ?? error;
 
@@ -214,6 +227,37 @@ export function AuthScreen({
 
   function tokenToUseOrUndef(tok: string): string | undefined {
     return tok.trim() || undefined;
+  }
+
+  async function handleOtpSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError(null);
+
+    const cleanCode = otpCode.replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(cleanCode)) {
+      setLocalError('Enter the 6-digit verification code from your email.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const ok = await onVerifyOtp?.(cleanCode);
+      if (ok) {
+        setOtpCode('');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleResendOtp() {
+    setLocalError(null);
+    setResendingOtp(true);
+    try {
+      await onResendOtp?.();
+    } finally {
+      setResendingOtp(false);
+    }
   }
 
   async function handleMfaSubmit(event: FormEvent<HTMLFormElement>) {
@@ -448,7 +492,99 @@ export function AuthScreen({
               </div>
             )}
 
-            {mfaChallenge ? (
+            {otpChallenge ? (
+              <div className="mt-4">
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+                  <MailCheck className="h-4.5 w-4.5" aria-hidden="true" />
+                </div>
+                <h1 className="mt-3 text-xl font-semibold tracking-tight">
+                  Verify your email code
+                </h1>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  Enter the 6-digit verification code for{' '}
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {otpChallenge.projectName || 'Dogear'}
+                  </span>{' '}
+                  sent to{' '}
+                  <span className="font-medium text-[var(--text-primary)]">
+                    {otpChallenge.maskedEmail || otpChallenge.email}
+                  </span>
+                  .
+                </p>
+
+                <form onSubmit={handleOtpSubmit} className="mt-4 space-y-3" noValidate>
+                  <div>
+                    <label htmlFor="auth-otp-code" className="block text-xs font-medium">
+                      6-digit email OTP code
+                    </label>
+                    <input
+                      id="auth-otp-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/[^\d]/g, ''))}
+                      placeholder="123456"
+                      className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-center font-mono text-lg tracking-[0.35em] text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                    />
+                  </div>
+
+                  {displayedError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-text)]"
+                    >
+                      {displayedError}
+                    </div>
+                  )}
+
+                  {notice && (
+                    <div
+                      role="status"
+                      className="rounded-xl border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-xs text-[var(--success-text)]"
+                    >
+                      {notice}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submitting || resendingOtp}
+                    className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white transition hover:opacity-95 disabled:opacity-60"
+                  >
+                    {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                    <span>Verify code</span>
+                  </button>
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOtpCode('');
+                        setLocalError(null);
+                        onCancelOtp?.();
+                      }}
+                      className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Back to sign in</span>
+                    </button>
+
+                    {onResendOtp && (
+                      <button
+                        type="button"
+                        disabled={resendingOtp || submitting}
+                        onClick={() => void handleResendOtp()}
+                        className="font-medium text-[var(--accent-primary)] hover:underline disabled:opacity-50"
+                      >
+                        {resendingOtp ? 'Sending...' : 'Resend code'}
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </div>
+            ) : mfaChallenge ? (
               <div className="mt-4">
                 <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
                   <ShieldCheck className="h-4.5 w-4.5" aria-hidden="true" />

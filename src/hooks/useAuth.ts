@@ -15,6 +15,8 @@ import {
   logoutFromAmygdala,
   requestAmygdalaPasswordReset,
   requestSupabaseBridgeSession,
+  resendLoginOtpChallenge,
+  resendSignupOtpChallenge,
   resetAmygdalaPassword,
   restoreAmygdalaSession,
   setMemoryAccessToken,
@@ -23,7 +25,9 @@ import {
   storeOAuthCallbackSession,
   updateAmygdalaProfileName,
   verifyAmygdalaMfaEnrollment,
+  verifyLoginOtpChallenge,
   verifyMfaLoginChallenge,
+  verifySignupOtpChallenge,
   type AmygdalaConfig,
   type AmygdalaUser,
   type MfaEnrollResult,
@@ -55,6 +59,16 @@ export interface MfaChallengeState {
   email: string;
 }
 
+export interface OtpChallengeState {
+  mode: 'login' | 'signup';
+  token: string;
+  email: string;
+  maskedEmail?: string;
+  projectName?: string;
+  password?: string;
+  name?: string;
+}
+
 export interface AuthState {
   isConfigured: boolean;
   loading: boolean;
@@ -64,6 +78,7 @@ export interface AuthState {
   authConfig: AmygdalaConfig;
   loginFailureCount: number;
   loginRequiresTurnstile: boolean;
+  otpChallenge: OtpChallengeState | null;
   mfaChallenge: MfaChallengeState | null;
   initialResetToken: string | null;
   initialTurnstileToken: string | null;
@@ -85,6 +100,9 @@ export interface AuthState {
   verifyWithPopup: () => Promise<string>;
   verifyInTab: (draft: PendingAuthDraft) => void;
   clearPendingTurnstileToken: () => void;
+  verifyOtpCode: (code: string) => Promise<boolean>;
+  resendOtpCode: () => Promise<boolean>;
+  cancelOtpChallenge: () => void;
   verifyLoginMfa: (code: string) => Promise<boolean>;
   cancelMfaChallenge: () => void;
   startOAuth: (provider: 'google' | 'github') => void;
@@ -116,6 +134,7 @@ let cachedBootPromise: Promise<{
     bridge?: SupabaseBridgeResult;
     bridgeError?: { code: string; error: string };
   } | null;
+  otpChallenge: OtpChallengeState | null;
   mfaChallenge: MfaChallengeState | null;
   oauthError: string | null;
   oauthErrorCode: string | null;
@@ -140,6 +159,7 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
         urlParams,
         configPromise,
         restored: null,
+        otpChallenge: null,
         mfaChallenge: null,
         oauthError: urlParams.oauthError,
         oauthErrorCode: /blocked by amygdala/i.test(urlParams.oauthError)
@@ -162,6 +182,7 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
           urlParams,
           configPromise,
           restored: sessionRes,
+          otpChallenge: null,
           mfaChallenge: null,
           oauthError: null,
           oauthErrorCode: null,
@@ -173,6 +194,7 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
           urlParams,
           configPromise,
           restored: null,
+          otpChallenge: null,
           mfaChallenge: null,
           oauthError: err instanceof Error ? err.message : 'Unable to complete OAuth sign-in.',
           oauthErrorCode: err instanceof AmygdalaHttpError ? (err.code ?? null) : null,
@@ -192,6 +214,40 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
             name: rawDraft.name.trim(),
             turnstileToken: turnstileRedirectToken,
           });
+          if (res.otpRequired) {
+            return {
+              urlParams,
+              configPromise,
+              restored: null,
+              otpChallenge: {
+                mode: 'signup',
+                token: res.signupOtpToken ?? res.otpToken ?? '',
+                email: rawDraft.email.trim(),
+                maskedEmail: res.maskedEmail,
+                projectName: res.projectName,
+                password: rawDraft.password,
+                name: rawDraft.name.trim(),
+              },
+              mfaChallenge: null,
+              oauthError: null,
+              oauthErrorCode: null,
+              turnstileRedirectToken: null,
+              authDraft: null,
+            };
+          }
+          if (res.mfaRequired) {
+            return {
+              urlParams,
+              configPromise,
+              restored: null,
+              otpChallenge: null,
+              mfaChallenge: { mfaToken: res.mfaToken, email: rawDraft.email.trim() },
+              oauthError: null,
+              oauthErrorCode: null,
+              turnstileRedirectToken: null,
+              authDraft: null,
+            };
+          }
           void offerBrowserPasswordSave({
             email: rawDraft.email.trim(),
             password: rawDraft.password,
@@ -201,6 +257,7 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
             urlParams,
             configPromise,
             restored: res,
+            otpChallenge: null,
             mfaChallenge: null,
             oauthError: null,
             oauthErrorCode: null,
@@ -214,11 +271,32 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
           password: rawDraft.password,
           turnstileToken: turnstileRedirectToken,
         });
+        if (res.otpRequired) {
+          return {
+            urlParams,
+            configPromise,
+            restored: null,
+            otpChallenge: {
+              mode: 'login',
+              token: res.otpToken ?? res.signupOtpToken ?? '',
+              email: rawDraft.email.trim(),
+              maskedEmail: res.maskedEmail,
+              projectName: res.projectName,
+              password: rawDraft.password,
+            },
+            mfaChallenge: null,
+            oauthError: null,
+            oauthErrorCode: null,
+            turnstileRedirectToken: null,
+            authDraft: null,
+          };
+        }
         if (res.mfaRequired) {
           return {
             urlParams,
             configPromise,
             restored: null,
+            otpChallenge: null,
             mfaChallenge: { mfaToken: res.mfaToken, email: rawDraft.email.trim() },
             oauthError: null,
             oauthErrorCode: null,
@@ -235,6 +313,7 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
           urlParams,
           configPromise,
           restored: res,
+          otpChallenge: null,
           mfaChallenge: null,
           oauthError: null,
           oauthErrorCode: null,
@@ -246,6 +325,7 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
           urlParams,
           configPromise,
           restored: null,
+          otpChallenge: null,
           mfaChallenge: null,
           oauthError:
             err instanceof Error
@@ -287,6 +367,7 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
       urlParams,
       configPromise,
       restored,
+      otpChallenge: null,
       mfaChallenge: null,
       oauthError: bootError,
       oauthErrorCode: bootErrorCode,
@@ -310,6 +391,7 @@ export function useAuth(): AuthState {
   const [authConfig, setAuthConfig] = useState<AmygdalaConfig>(DEFAULT_CONFIG);
   const [loginFailureCount, setLoginFailureCount] = useState<number>(0);
   const [loginRequiresTurnstile, setLoginRequiresTurnstile] = useState<boolean>(false);
+  const [otpChallenge, setOtpChallenge] = useState<OtpChallengeState | null>(null);
   const [mfaChallenge, setMfaChallenge] = useState<MfaChallengeState | null>(null);
   const [initialResetToken, setInitialResetToken] = useState<string | null>(null);
   const [initialTurnstileToken, setInitialTurnstileToken] = useState<string | null>(null);
@@ -335,6 +417,7 @@ export function useAuth(): AuthState {
     }
     setAmygdalaUser(null);
     setSession(null);
+    setOtpChallenge(null);
     setMfaChallenge(null);
     setBridgeStatus('idle');
     setBridgeEmail(null);
@@ -432,6 +515,9 @@ export function useAuth(): AuthState {
         }
         if (boot.authDraft) {
           setInitialAuthDraft(boot.authDraft);
+        }
+        if (boot.otpChallenge) {
+          setOtpChallenge(boot.otpChallenge);
         }
         if (boot.mfaChallenge) {
           setMfaChallenge(boot.mfaChallenge);
@@ -555,13 +641,28 @@ export function useAuth(): AuthState {
           ...(turnstileToken ? { turnstileToken } : {}),
         });
 
+        if (res.otpRequired) {
+          setOtpChallenge({
+            mode: 'login',
+            token: res.otpToken ?? res.signupOtpToken ?? '',
+            email: trimmedEmail,
+            maskedEmail: res.maskedEmail,
+            projectName: res.projectName,
+            password,
+          });
+          setMfaChallenge(null);
+          return true;
+        }
+
         if (res.mfaRequired) {
+          setOtpChallenge(null);
           setMfaChallenge({ mfaToken: res.mfaToken, email: trimmedEmail });
           return true;
         }
 
         setLoginFailureCount(0);
         setLoginRequiresTurnstile(false);
+        setOtpChallenge(null);
         setMfaChallenge(null);
         void offerBrowserPasswordSave({
           email: trimmedEmail,
@@ -619,10 +720,30 @@ export function useAuth(): AuthState {
           name: trimmedName,
           turnstileToken: turnstileToken ?? '',
         });
-        setLoginFailureCount(0);
-        setLoginRequiresTurnstile(false);
         setInitialTurnstileToken(null);
         setInitialAuthDraft(null);
+        if (res.otpRequired) {
+          setOtpChallenge({
+            mode: 'signup',
+            token: res.signupOtpToken ?? res.otpToken ?? '',
+            email: email.trim(),
+            maskedEmail: res.maskedEmail,
+            projectName: res.projectName,
+            password,
+            name: trimmedName,
+          });
+          setMfaChallenge(null);
+          return true;
+        }
+        if (res.mfaRequired) {
+          setOtpChallenge(null);
+          setMfaChallenge({ mfaToken: res.mfaToken, email: email.trim() });
+          return true;
+        }
+        setLoginFailureCount(0);
+        setLoginRequiresTurnstile(false);
+        setOtpChallenge(null);
+        setMfaChallenge(null);
         void offerBrowserPasswordSave({
           email: email.trim(),
           password,
@@ -676,6 +797,133 @@ export function useAuth(): AuthState {
   const clearPendingTurnstileToken = useCallback(() => {
     setInitialTurnstileToken(null);
     setInitialAuthDraft(null);
+  }, []);
+
+  const verifyOtpCode = useCallback(
+    async (code: string): Promise<boolean> => {
+      if (!otpChallenge) {
+        setError('Verification session expired. Please try again.');
+        return false;
+      }
+      if (!otpChallenge.token) {
+        setError('Missing OTP verification token. Please sign in again.');
+        return false;
+      }
+      setError(null);
+      setNotice(null);
+      try {
+        const res =
+          otpChallenge.mode === 'signup'
+            ? await verifySignupOtpChallenge({
+                signupOtpToken: otpChallenge.token,
+                code: code.trim(),
+              })
+            : await verifyLoginOtpChallenge({
+                otpToken: otpChallenge.token,
+                code: code.trim(),
+              });
+
+        if (res.otpRequired) {
+          setOtpChallenge((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  token:
+                    (prev.mode === 'signup' ? res.signupOtpToken : res.otpToken) ??
+                    res.otpToken ??
+                    res.signupOtpToken ??
+                    prev.token,
+                  maskedEmail: res.maskedEmail ?? prev.maskedEmail,
+                  projectName: res.projectName ?? prev.projectName,
+                }
+              : null,
+          );
+          return true;
+        }
+
+        if (res.mfaRequired) {
+          setOtpChallenge(null);
+          setMfaChallenge({ mfaToken: res.mfaToken, email: otpChallenge.email });
+          return true;
+        }
+
+        if (otpChallenge.password) {
+          void offerBrowserPasswordSave({
+            email: otpChallenge.email,
+            password: otpChallenge.password,
+            name: otpChallenge.name || res.user.name || undefined,
+          });
+        }
+        setLoginFailureCount(0);
+        setLoginRequiresTurnstile(false);
+        setOtpChallenge(null);
+        setMfaChallenge(null);
+        setAmygdalaUser(res.user);
+        lastLiveCheckRef.current = Date.now();
+        await syncSupabaseSession();
+        return true;
+      } catch (err: unknown) {
+        if (
+          err instanceof AmygdalaHttpError &&
+          err.code === AMYGDALA_ERROR_CODES.USER_BLOCKED
+        ) {
+          await clearLocalSessionState();
+          setError(err.message);
+          setErrorCode(err.code);
+          return false;
+        }
+        setError(err instanceof Error ? err.message : 'Invalid verification code.');
+        setErrorCode(err instanceof AmygdalaHttpError ? (err.code ?? null) : null);
+        return false;
+      }
+    },
+    [clearLocalSessionState, otpChallenge, syncSupabaseSession],
+  );
+
+  const resendOtpCode = useCallback(async (): Promise<boolean> => {
+    if (!otpChallenge || !otpChallenge.token) {
+      setError('Verification session expired. Please try again.');
+      return false;
+    }
+    setError(null);
+    setNotice(null);
+    try {
+      const res =
+        otpChallenge.mode === 'signup'
+          ? await resendSignupOtpChallenge(otpChallenge.token)
+          : await resendLoginOtpChallenge(otpChallenge.token);
+
+      const nextToken =
+        (otpChallenge.mode === 'signup' ? res.signupOtpToken : res.otpToken) ??
+        res.otpToken ??
+        res.signupOtpToken;
+      if (nextToken || res.maskedEmail || res.projectName) {
+        setOtpChallenge((prev) =>
+          prev
+            ? {
+                ...prev,
+                token: nextToken ?? prev.token,
+                maskedEmail: res.maskedEmail ?? prev.maskedEmail,
+                projectName: res.projectName ?? prev.projectName,
+              }
+            : null,
+        );
+      }
+      setNotice(
+        res.message?.trim() ||
+          `A new 6-digit code was sent to ${res.maskedEmail ?? otpChallenge.maskedEmail ?? otpChallenge.email}.`,
+      );
+      return true;
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not resend verification code.');
+      return false;
+    }
+  }, [otpChallenge]);
+
+  const cancelOtpChallenge = useCallback(() => {
+    setOtpChallenge(null);
+    setError(null);
+    setNotice(null);
   }, []);
 
   const verifyLoginMfa = useCallback(
@@ -808,6 +1056,7 @@ export function useAuth(): AuthState {
     setError(null);
     setErrorCode(null);
     setNotice(null);
+    setOtpChallenge(null);
     setMfaChallenge(null);
     clearAllCachedBooks();
     await clearAllCachedPdfs();
@@ -856,6 +1105,7 @@ export function useAuth(): AuthState {
     authConfig,
     loginFailureCount,
     loginRequiresTurnstile,
+    otpChallenge,
     mfaChallenge,
     initialResetToken,
     initialTurnstileToken,
@@ -872,6 +1122,9 @@ export function useAuth(): AuthState {
     verifyWithPopup,
     verifyInTab,
     clearPendingTurnstileToken,
+    verifyOtpCode,
+    resendOtpCode,
+    cancelOtpChallenge,
     verifyLoginMfa,
     cancelMfaChallenge,
     startOAuth,

@@ -306,4 +306,189 @@ describe('amygdalaHandler', () => {
     expect(refreshJson.expiresAt).toBe(expiresAt);
     expect(refreshJson.bridgeError?.code).toBe('BRIDGE_NOT_CONFIGURED');
   });
+
+  it('passes through otpRequired on login and signup without throwing missing access token error', async () => {
+    const loginFetch = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          otpRequired: true,
+          otpToken: 'otp_login_tok',
+          projectName: 'Dogear',
+          maskedEmail: 'r***@example.com',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    const loginRes = await handleAuthRequest(
+      new Request('https://dogear-32p.pages.dev/api/auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'reader@example.com', password: 'password123' }),
+      }),
+      TEST_ENV,
+      { fetchImpl: loginFetch as typeof fetch },
+    );
+    expect(loginRes.status).toBe(200);
+    expect(await loginRes.json()).toEqual({
+      otpRequired: true,
+      otpToken: 'otp_login_tok',
+      projectName: 'Dogear',
+      maskedEmail: 'r***@example.com',
+    });
+
+    const signupFetch = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          otpRequired: true,
+          signupOtpToken: 'otp_signup_tok',
+          projectName: 'Dogear',
+          maskedEmail: 'n***@example.com',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    const signupRes = await handleAuthRequest(
+      new Request('https://dogear-32p.pages.dev/api/auth/signup', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'new@example.com',
+          password: 'password123',
+          name: 'New Reader',
+          turnstileToken: 'ts_1',
+        }),
+      }),
+      TEST_ENV,
+      { fetchImpl: signupFetch as typeof fetch },
+    );
+    expect(signupRes.status).toBe(200);
+    expect(await signupRes.json()).toEqual({
+      otpRequired: true,
+      signupOtpToken: 'otp_signup_tok',
+      projectName: 'Dogear',
+      maskedEmail: 'n***@example.com',
+    });
+  });
+
+  it('forwards login/signup OTP verify, resend, and optional standalone OTP routes with x-api-key', async () => {
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(headers.get('x-api-key')).toBe('amygdala_test_secret_key');
+      const target = url.toString();
+      if (target.endsWith('/v1/auth/login/verify-otp')) {
+        expect(JSON.parse(String(init?.body ?? '{}'))).toEqual({
+          otpToken: 'otp_login_tok',
+          code: '123456',
+        });
+        return new Response(
+          JSON.stringify({
+            mfaRequired: true,
+            mfaToken: 'mfa_after_otp',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (target.endsWith('/v1/auth/signup/verify-otp')) {
+        expect(JSON.parse(String(init?.body ?? '{}'))).toEqual({
+          signupOtpToken: 'otp_signup_tok',
+          code: '654321',
+        });
+        return new Response(
+          JSON.stringify({
+            accessToken: 'jwt_verified',
+            refreshToken: 'rt_verified',
+            user: { id: 'u1', email: 'n@example.com', email_verified: true, mfa_enabled: false },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (target.endsWith('/v1/auth/login/resend-otp')) {
+        expect(JSON.parse(String(init?.body ?? '{}'))).toEqual({ otpToken: 'otp_login_tok' });
+        return new Response(JSON.stringify({ ok: true, maskedEmail: 'r***@example.com' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (target.endsWith('/v1/auth/signup/resend-otp')) {
+        expect(JSON.parse(String(init?.body ?? '{}'))).toEqual({
+          signupOtpToken: 'otp_signup_tok',
+        });
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (target.endsWith('/v1/auth/otp/request')) {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const loginVerify = await handleAuthRequest(
+      new Request('https://dogear-32p.pages.dev/api/auth/login/verify-otp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ otpToken: 'otp_login_tok', code: '123456' }),
+      }),
+      TEST_ENV,
+      { fetchImpl: fetchImpl as typeof fetch },
+    );
+    expect(loginVerify.status).toBe(200);
+    expect(await loginVerify.json()).toEqual({ mfaRequired: true, mfaToken: 'mfa_after_otp' });
+
+    const signupVerify = await handleAuthRequest(
+      new Request('https://dogear-32p.pages.dev/api/auth/signup/verify-otp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ signupOtpToken: 'otp_signup_tok', code: '654321' }),
+      }),
+      TEST_ENV,
+      { fetchImpl: fetchImpl as typeof fetch },
+    );
+    expect(signupVerify.status).toBe(200);
+    const signupJson = (await signupVerify.json()) as Record<string, unknown>;
+    expect(signupJson.accessToken).toBe('jwt_verified');
+    expect(signupJson.refreshToken).toBeUndefined();
+    const setCookie =
+      typeof signupVerify.headers.getSetCookie === 'function'
+        ? signupVerify.headers.getSetCookie().join('; ')
+        : (signupVerify.headers.get('set-cookie') ?? '');
+    expect(setCookie).toContain('dogear_amygdala_rt=rt_verified');
+
+    const loginResend = await handleAuthRequest(
+      new Request('https://dogear-32p.pages.dev/api/auth/login/resend-otp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ otpToken: 'otp_login_tok' }),
+      }),
+      TEST_ENV,
+      { fetchImpl: fetchImpl as typeof fetch },
+    );
+    expect(loginResend.status).toBe(200);
+
+    const signupResend = await handleAuthRequest(
+      new Request('https://dogear-32p.pages.dev/api/auth/signup/resend-otp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ signupOtpToken: 'otp_signup_tok' }),
+      }),
+      TEST_ENV,
+      { fetchImpl: fetchImpl as typeof fetch },
+    );
+    expect(signupResend.status).toBe(200);
+
+    const otpReq = await handleAuthRequest(
+      new Request('https://dogear-32p.pages.dev/api/auth/otp/request', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'reader@example.com' }),
+      }),
+      TEST_ENV,
+      { fetchImpl: fetchImpl as typeof fetch },
+    );
+    expect(otpReq.status).toBe(200);
+  });
 });

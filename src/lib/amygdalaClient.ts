@@ -13,17 +13,45 @@ export interface AmygdalaConfig {
   amygdalaBaseUrl?: string;
 }
 
-export type LoginResponse =
+export interface OtpChallengeResponse {
+  otpRequired: true;
+  mfaRequired?: false;
+  otpToken?: string;
+  signupOtpToken?: string;
+  projectName?: string;
+  maskedEmail?: string;
+  expiresAt?: string | number | null;
+}
+
+export interface MfaChallengeResponse {
+  otpRequired?: false;
+  mfaRequired: true;
+  mfaToken: string;
+  projectName?: string;
+  maskedEmail?: string;
+}
+
+export type AuthChallengeOrSession =
+  | OtpChallengeResponse
+  | MfaChallengeResponse
   | {
-      mfaRequired: true;
-      mfaToken: string;
-    }
-  | {
+      otpRequired?: false;
       mfaRequired?: false;
       accessToken: string;
       user: AmygdalaUser;
       expiresAt?: string | number | null;
     };
+
+export type LoginResponse = AuthChallengeOrSession;
+
+export interface OtpResendResponse {
+  ok?: boolean;
+  message?: string;
+  otpToken?: string;
+  signupOtpToken?: string;
+  maskedEmail?: string;
+  projectName?: string;
+}
 
 export interface AuthSessionResult {
   accessToken: string;
@@ -446,25 +474,31 @@ export async function fetchAmygdalaConfig(): Promise<AmygdalaConfig> {
   };
 }
 
+function saveTokensIfSession(res: AuthChallengeOrSession): AuthChallengeOrSession {
+  if (!res.otpRequired && !res.mfaRequired && res.accessToken) {
+    setMemoryAccessToken(res.accessToken);
+    if (res.expiresAt !== undefined) {
+      setSessionExpiresAt(res.expiresAt);
+    }
+  }
+  return res;
+}
+
 export async function signupWithAmygdala(params: {
   email: string;
   password: string;
   name: string;
   turnstileToken: string;
-}): Promise<AuthSessionResult> {
+}): Promise<AuthChallengeOrSession> {
   const trimmedName = params.name.trim();
   if (!trimmedName) {
     throw new AmygdalaHttpError(400, 'Please enter your name.', 'NAME_REQUIRED');
   }
-  const res = await publicAuthPost<AuthSessionResult>('/api/auth/signup', {
+  const res = await publicAuthPost<AuthChallengeOrSession>('/api/auth/signup', {
     ...params,
     name: trimmedName,
   });
-  setMemoryAccessToken(res.accessToken);
-  if (res.expiresAt !== undefined) {
-    setSessionExpiresAt(res.expiresAt);
-  }
-  return res;
+  return saveTokensIfSession(res);
 }
 
 export async function loginWithAmygdala(params: {
@@ -473,13 +507,31 @@ export async function loginWithAmygdala(params: {
   turnstileToken?: string;
 }): Promise<LoginResponse> {
   const res = await publicAuthPost<LoginResponse>('/api/auth/login', params);
-  if (!res.mfaRequired && 'accessToken' in res && res.accessToken) {
-    setMemoryAccessToken(res.accessToken);
-    if (res.expiresAt !== undefined) {
-      setSessionExpiresAt(res.expiresAt);
-    }
-  }
-  return res;
+  return saveTokensIfSession(res);
+}
+
+export async function verifyLoginOtpChallenge(params: {
+  otpToken: string;
+  code: string;
+}): Promise<AuthChallengeOrSession> {
+  const res = await publicAuthPost<AuthChallengeOrSession>('/api/auth/login/verify-otp', params);
+  return saveTokensIfSession(res);
+}
+
+export async function resendLoginOtpChallenge(otpToken: string): Promise<OtpResendResponse> {
+  return publicAuthPost<OtpResendResponse>('/api/auth/login/resend-otp', { otpToken });
+}
+
+export async function verifySignupOtpChallenge(params: {
+  signupOtpToken: string;
+  code: string;
+}): Promise<AuthChallengeOrSession> {
+  const res = await publicAuthPost<AuthChallengeOrSession>('/api/auth/signup/verify-otp', params);
+  return saveTokensIfSession(res);
+}
+
+export async function resendSignupOtpChallenge(signupOtpToken: string): Promise<OtpResendResponse> {
+  return publicAuthPost<OtpResendResponse>('/api/auth/signup/resend-otp', { signupOtpToken });
 }
 
 export async function verifyMfaLoginChallenge(params: {

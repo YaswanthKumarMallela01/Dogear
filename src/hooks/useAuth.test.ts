@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as envModule from '../lib/env';
 import * as supabaseModule from '../lib/supabase';
@@ -302,5 +302,116 @@ describe('useAuth same-tab verification return', () => {
     });
     expect(result.current.error).toBe('Your session has expired. Please sign in again.');
     expect(result.current.errorCode).toBe('SESSION_REVOKED');
+  });
+
+  it('transitions smoothly through login OTP -> MFA -> authenticated session and supports resend', async () => {
+    vi.spyOn(envModule, 'getEnvConfig').mockReturnValue({
+      supabaseUrl: 'https://proj.supabase.co',
+      supabaseAnonKey: 'anon_test',
+      isConfigured: true,
+    });
+    vi.spyOn(supabaseModule, 'getSupabaseClient').mockReturnValue(
+      makeMockSupabase() as unknown as ReturnType<typeof supabaseModule.getSupabaseClient>,
+    );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input.toString();
+        if (url === '/api/auth/config') {
+          return new Response(JSON.stringify({ appName: 'Amygdala', turnstileSiteKey: 'k' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url === '/api/auth/refresh') {
+          return new Response(JSON.stringify({ error: 'No session' }), {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url === '/api/auth/login') {
+          return new Response(
+            JSON.stringify({
+              otpRequired: true,
+              otpToken: 'otp_tok_1',
+              projectName: 'Dogear',
+              maskedEmail: 'r***@example.com',
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url === '/api/auth/login/resend-otp') {
+          return new Response(
+            JSON.stringify({ ok: true, otpToken: 'otp_tok_2', maskedEmail: 'r***@example.com' }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url === '/api/auth/login/verify-otp') {
+          return new Response(
+            JSON.stringify({ mfaRequired: true, mfaToken: 'mfa_tok_after_otp' }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url === '/api/auth/mfa/verify') {
+          return new Response(
+            JSON.stringify({
+              accessToken: 'jwt_done',
+              user: {
+                id: 'amyg_1',
+                email: 'reader@example.com',
+                email_verified: true,
+                mfa_enabled: true,
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        if (url === '/api/auth/supabase-session') {
+          return new Response(
+            JSON.stringify({
+              status: 'linked',
+              supabaseUserId: 'sb_1',
+              session: {
+                access_token: 'sb_a',
+                refresh_token: 'sb_r',
+                user_id: 'sb_1',
+                email: 'reader@example.com',
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      }),
+    );
+
+    const { result } = renderHook(() => useAuth());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.signIn('reader@example.com', 'password123');
+    });
+    expect(result.current.otpChallenge?.token).toBe('otp_tok_1');
+    expect(result.current.otpChallenge?.projectName).toBe('Dogear');
+    expect(result.current.otpChallenge?.maskedEmail).toBe('r***@example.com');
+
+    await act(async () => {
+      await result.current.resendOtpCode();
+    });
+    expect(result.current.otpChallenge?.token).toBe('otp_tok_2');
+    expect(result.current.notice).toContain('r***@example.com');
+
+    await act(async () => {
+      await result.current.verifyOtpCode('123456');
+    });
+    expect(result.current.mfaChallenge?.mfaToken).toBe('mfa_tok_after_otp');
+    expect(result.current.otpChallenge).toBeNull();
+
+    await act(async () => {
+      await result.current.verifyLoginMfa('654321');
+    });
+    expect(result.current.amygdalaUser?.email).toBe('reader@example.com');
+    expect(result.current.mfaChallenge).toBeNull();
   });
 });
