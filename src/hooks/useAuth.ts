@@ -9,6 +9,7 @@ import {
   enrollAmygdalaMfa,
   fetchAmygdalaConfig,
   fetchAmygdalaProfile,
+  isSessionExpired,
   linkLegacyAccount,
   loginWithAmygdala,
   logoutFromAmygdala,
@@ -38,6 +39,7 @@ import {
 } from '../lib/amygdalaTurnstile';
 import { offerBrowserPasswordSave } from '../lib/credentialManager';
 import { getEnvConfig } from '../lib/env';
+import { clearAllCachedBooks } from '../lib/libraryApi';
 import { extractUrlAuthParams, type InitialUrlAuthState } from '../lib/oauthCallback';
 import { clearAllCachedPdfs } from '../lib/pdfCache';
 import { getSupabaseClient } from '../lib/supabase';
@@ -71,6 +73,7 @@ export interface AuthState {
   bridgeErrorCode: string | null;
   bridgeMessage: string | null;
   error: string | null;
+  errorCode: string | null;
   notice: string | null;
   signIn: (email: string, password: string, turnstileToken?: string) => Promise<boolean>;
   signUp: (
@@ -106,15 +109,21 @@ const DEFAULT_CONFIG: AmygdalaConfig = {
 
 let cachedBootPromise: Promise<{
   urlParams: InitialUrlAuthState;
-  config: AmygdalaConfig;
-  restored: { accessToken: string; user: AmygdalaUser } | null;
+  configPromise: Promise<AmygdalaConfig>;
+  restored: {
+    accessToken: string;
+    user: AmygdalaUser;
+    bridge?: SupabaseBridgeResult;
+    bridgeError?: { code: string; error: string };
+  } | null;
   mfaChallenge: MfaChallengeState | null;
   oauthError: string | null;
+  oauthErrorCode: string | null;
   turnstileRedirectToken: string | null;
   authDraft: PendingAuthDraft | null;
 }> | null = null;
 
-function runBootSequenceOnce() {
+function runBootSequenceOnce(currentSupabaseUserId: string | null) {
   if (cachedBootPromise) {
     return cachedBootPromise;
   }
@@ -123,16 +132,21 @@ function runBootSequenceOnce() {
     const turnstileRedirectToken = consumeTurnstileRedirectToken();
     const rawDraft = consumePendingAuthDraft();
     const urlParams = extractUrlAuthParams();
+    // Never block startup session restore or book loading on Render /config.
     const configPromise = fetchAmygdalaConfig().catch(() => DEFAULT_CONFIG);
 
     if (urlParams.oauthError) {
-      const config = await configPromise;
       return {
         urlParams,
-        config,
+        configPromise,
         restored: null,
         mfaChallenge: null,
         oauthError: urlParams.oauthError,
+        oauthErrorCode: /blocked by amygdala/i.test(urlParams.oauthError)
+          ? AMYGDALA_ERROR_CODES.USER_BLOCKED
+          : /revoked|expired/i.test(urlParams.oauthError)
+            ? AMYGDALA_ERROR_CODES.SESSION_REVOKED
+            : null,
         turnstileRedirectToken: null,
         authDraft: rawDraft,
       };
@@ -140,30 +154,28 @@ function runBootSequenceOnce() {
 
     if (urlParams.oauthAccessToken) {
       try {
-        const [config, sessionRes] = await Promise.all([
-          configPromise,
-          storeOAuthCallbackSession({
-            accessToken: urlParams.oauthAccessToken,
-            refreshToken: urlParams.oauthRefreshToken,
-          }),
-        ]);
+        const sessionRes = await storeOAuthCallbackSession({
+          accessToken: urlParams.oauthAccessToken,
+          refreshToken: urlParams.oauthRefreshToken,
+        });
         return {
           urlParams,
-          config,
+          configPromise,
           restored: sessionRes,
           mfaChallenge: null,
           oauthError: null,
+          oauthErrorCode: null,
           turnstileRedirectToken: null,
           authDraft: null,
         };
       } catch (err: unknown) {
-        const config = await configPromise;
         return {
           urlParams,
-          config,
+          configPromise,
           restored: null,
           mfaChallenge: null,
           oauthError: err instanceof Error ? err.message : 'Unable to complete OAuth sign-in.',
+          oauthErrorCode: err instanceof AmygdalaHttpError ? (err.code ?? null) : null,
           turnstileRedirectToken: null,
           authDraft: rawDraft,
         };
@@ -172,7 +184,6 @@ function runBootSequenceOnce() {
 
     // Auto-complete signup or login immediately on return from same-tab human verification.
     if (turnstileRedirectToken && rawDraft && rawDraft.email && rawDraft.password) {
-      const config = await configPromise;
       try {
         if (rawDraft.mode === 'signup') {
           const res = await signupWithAmygdala({
@@ -188,10 +199,11 @@ function runBootSequenceOnce() {
           });
           return {
             urlParams,
-            config,
+            configPromise,
             restored: res,
             mfaChallenge: null,
             oauthError: null,
+            oauthErrorCode: null,
             turnstileRedirectToken: null,
             authDraft: null,
           };
@@ -205,10 +217,11 @@ function runBootSequenceOnce() {
         if (res.mfaRequired) {
           return {
             urlParams,
-            config,
+            configPromise,
             restored: null,
             mfaChallenge: { mfaToken: res.mfaToken, email: rawDraft.email.trim() },
             oauthError: null,
+            oauthErrorCode: null,
             turnstileRedirectToken: null,
             authDraft: null,
           };
@@ -220,17 +233,18 @@ function runBootSequenceOnce() {
         });
         return {
           urlParams,
-          config,
+          configPromise,
           restored: res,
           mfaChallenge: null,
           oauthError: null,
+          oauthErrorCode: null,
           turnstileRedirectToken: null,
           authDraft: null,
         };
       } catch (err: unknown) {
         return {
           urlParams,
-          config,
+          configPromise,
           restored: null,
           mfaChallenge: null,
           oauthError:
@@ -239,38 +253,43 @@ function runBootSequenceOnce() {
               : rawDraft.mode === 'signup'
                 ? 'Unable to create account.'
                 : 'Unable to sign in.',
+          oauthErrorCode: err instanceof AmygdalaHttpError ? (err.code ?? null) : null,
           turnstileRedirectToken: null,
           authDraft: rawDraft,
         };
       }
     }
 
-    let restored: { accessToken: string; user: AmygdalaUser } | null = null;
+    let restored: {
+      accessToken: string;
+      user: AmygdalaUser;
+      bridge?: SupabaseBridgeResult;
+      bridgeError?: { code: string; error: string };
+    } | null = null;
     let bootError: string | null = null;
-    let config: AmygdalaConfig;
+    let bootErrorCode: string | null = null;
     try {
-      const [loadedConfig, restoredSession] = await Promise.all([
-        configPromise,
-        restoreAmygdalaSession(),
-      ]);
-      config = loadedConfig;
-      restored = restoredSession;
+      restored = await restoreAmygdalaSession({
+        includeBridge: true,
+        currentSupabaseUserId,
+      });
     } catch (err: unknown) {
-      config = await configPromise;
       if (
         err instanceof AmygdalaHttpError &&
         (err.code === AMYGDALA_ERROR_CODES.USER_BLOCKED ||
           err.code === AMYGDALA_ERROR_CODES.SESSION_REVOKED)
       ) {
         bootError = err.message;
+        bootErrorCode = err.code;
       }
     }
     return {
       urlParams,
-      config,
+      configPromise,
       restored,
       mfaChallenge: null,
       oauthError: bootError,
+      oauthErrorCode: bootErrorCode,
       turnstileRedirectToken,
       authDraft: turnstileRedirectToken ? rawDraft : null,
     };
@@ -302,11 +321,13 @@ export function useAuth(): AuthState {
   const [bridgeMessage, setBridgeMessage] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const lastLiveCheckRef = useRef<number>(0);
 
   const clearLocalSessionState = useCallback(async () => {
     setMemoryAccessToken(null);
+    clearAllCachedBooks();
     await clearAllCachedPdfs().catch(() => null);
     if (env.isConfigured) {
       const supabase = getSupabaseClient();
@@ -388,12 +409,21 @@ export function useAuth(): AuthState {
       if (!mounted) return;
       void clearLocalSessionState();
       setError(info?.message ?? 'Your authentication session expired. Please sign in again.');
+      setErrorCode(info?.code ?? AMYGDALA_ERROR_CODES.SESSION_REVOKED);
     });
 
-    runBootSequenceOnce()
+    supabase.auth
+      .getSession()
+      .then(({ data }) => data.session?.user?.id ?? null)
+      .catch(() => null)
+      .then((localSbUserId) => runBootSequenceOnce(localSbUserId))
       .then(async (boot) => {
         if (!mounted) return;
-        setAuthConfig(boot.config);
+        void boot.configPromise.then((loadedConfig) => {
+          if (mounted) {
+            setAuthConfig(loadedConfig);
+          }
+        });
         if (boot.urlParams.resetToken) {
           setInitialResetToken(boot.urlParams.resetToken);
         }
@@ -408,6 +438,7 @@ export function useAuth(): AuthState {
         }
         if (boot.oauthError) {
           setError(boot.oauthError);
+          setErrorCode(boot.oauthErrorCode);
           await clearLocalSessionState();
           if (mounted) {
             setLoading(false);
@@ -417,7 +448,22 @@ export function useAuth(): AuthState {
         if (boot.restored) {
           lastLiveCheckRef.current = Date.now();
           setAmygdalaUser(boot.restored.user);
-          await syncSupabaseSession();
+          if (boot.restored.bridge) {
+            await applyBridgeResult(boot.restored.bridge);
+          } else if (boot.restored.bridgeError) {
+            if (
+              boot.restored.bridgeError.code === 'BRIDGE_NOT_CONFIGURED' ||
+              boot.restored.bridgeError.code === 'MIGRATION_REQUIRED'
+            ) {
+              setBridgeStatus('needs_setup');
+              setBridgeErrorCode(boot.restored.bridgeError.code);
+              setBridgeMessage(boot.restored.bridgeError.error);
+            } else {
+              setError(boot.restored.bridgeError.error);
+            }
+          } else {
+            await syncSupabaseSession();
+          }
         } else {
           await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
           setSession(null);
@@ -444,7 +490,7 @@ export function useAuth(): AuthState {
       setOnSessionExpired(null);
       subscription.unsubscribe();
     };
-  }, [clearLocalSessionState, env.isConfigured, syncSupabaseSession]);
+  }, [applyBridgeResult, clearLocalSessionState, env.isConfigured, syncSupabaseSession]);
 
   // Live session & profile validation against Amygdala GET /v1/auth/me on tab focus/visibility return.
   useEffect(() => {
@@ -455,6 +501,12 @@ export function useAuth(): AuthState {
     let cancelled = false;
     const validateLiveSession = () => {
       if (document.visibilityState === 'hidden') return;
+      if (isSessionExpired()) {
+        void clearLocalSessionState();
+        setError('Your session has expired. Please sign in again.');
+        setErrorCode(AMYGDALA_ERROR_CODES.SESSION_REVOKED);
+        return;
+      }
       const now = Date.now();
       if (now - lastLiveCheckRef.current < 10_000) return;
       lastLiveCheckRef.current = now;
@@ -483,10 +535,11 @@ export function useAuth(): AuthState {
       window.removeEventListener('focus', validateLiveSession);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [amygdalaUser, env.isConfigured]);
+  }, [amygdalaUser, clearLocalSessionState, env.isConfigured]);
 
   const clearMessages = useCallback(() => {
     setError(null);
+    setErrorCode(null);
     setNotice(null);
   }, []);
 
@@ -526,6 +579,7 @@ export function useAuth(): AuthState {
         ) {
           await clearLocalSessionState();
           setError(err.message);
+          setErrorCode(err.code);
           return false;
         }
         setLoginFailureCount((prev) => prev + 1);
@@ -537,6 +591,7 @@ export function useAuth(): AuthState {
           setLoginRequiresTurnstile(true);
         }
         setError(err instanceof Error ? err.message : 'Unable to sign in.');
+        setErrorCode(err instanceof AmygdalaHttpError ? (err.code ?? null) : null);
         return false;
       }
     },
@@ -584,6 +639,7 @@ export function useAuth(): AuthState {
         ) {
           await clearLocalSessionState();
           setError(err.message);
+          setErrorCode(err.code);
           return false;
         }
         if (
@@ -594,6 +650,7 @@ export function useAuth(): AuthState {
           setInitialTurnstileToken(null);
         }
         setError(err instanceof Error ? err.message : 'Unable to create account.');
+        setErrorCode(err instanceof AmygdalaHttpError ? (err.code ?? null) : null);
         return false;
       }
     },
@@ -646,9 +703,11 @@ export function useAuth(): AuthState {
         ) {
           await clearLocalSessionState();
           setError(err.message);
+          setErrorCode(err.code);
           return false;
         }
         setError(err instanceof Error ? err.message : 'Invalid verification code.');
+        setErrorCode(err instanceof AmygdalaHttpError ? (err.code ?? null) : null);
         return false;
       }
     },
@@ -747,8 +806,10 @@ export function useAuth(): AuthState {
 
   const signOut = useCallback(async (): Promise<void> => {
     setError(null);
+    setErrorCode(null);
     setNotice(null);
     setMfaChallenge(null);
+    clearAllCachedBooks();
     await clearAllCachedPdfs();
     await logoutFromAmygdala();
     setMemoryAccessToken(null);
@@ -770,6 +831,7 @@ export function useAuth(): AuthState {
 
   const deleteAccount = useCallback(async (): Promise<void> => {
     await deleteAmygdalaAccount();
+    clearAllCachedBooks();
     await clearAllCachedPdfs();
     setMemoryAccessToken(null);
     setAmygdalaUser(null);
@@ -803,6 +865,7 @@ export function useAuth(): AuthState {
     bridgeErrorCode,
     bridgeMessage,
     error,
+    errorCode,
     notice,
     signIn,
     signUp,

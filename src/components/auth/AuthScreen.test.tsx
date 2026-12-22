@@ -230,4 +230,28 @@ describe('AuthScreen', () => {
     await user.click(screen.getByRole('button', { name: 'Update password' }));
     expect(onConfirmPasswordReset).toHaveBeenCalledWith('tok_abc', 'newpass123');
   });
+
+  it('shows a prominent focal spotlight dialog for revoked/blocked sessions and keeps a top banner after dismiss', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <AuthScreen
+        error="This user has been blocked by Amygdala."
+        errorCode="USER_BLOCKED_BY_AMYGDALA"
+        notice={null}
+        onSignIn={vi.fn()}
+        onSignUp={vi.fn()}
+        onClearMessages={vi.fn()}
+      />,
+    );
+
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByText('Account blocked by Amygdala')).toBeInTheDocument();
+    expect(screen.getByText('This user has been blocked by Amygdala.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Got it — sign in again/i }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('This user has been blocked by Amygdala.');
+  });
 });

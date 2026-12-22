@@ -195,10 +195,11 @@ describe('useAuth same-tab verification return', () => {
 
     expect(result.current.amygdalaUser).toBeNull();
     expect(result.current.error).toBe('This user has been blocked by Amygdala.');
+    expect(result.current.errorCode).toBe('USER_BLOCKED_BY_AMYGDALA');
     expect(mockSb.auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
   });
 
-  it('validates active session via /api/auth/me on tab focus and logs out when revoked', async () => {
+  it('validates active session via /api/auth/me on tab focus, skips extra bridge call when inlined, and shows API revoked message', async () => {
     vi.spyOn(envModule, 'getEnvConfig').mockReturnValue({
       supabaseUrl: 'https://proj.supabase.co',
       supabaseAnonKey: 'anon_test',
@@ -213,6 +214,7 @@ describe('useAuth same-tab verification return', () => {
     vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
 
     let meCalls = 0;
+    let bridgeCalls = 0;
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -227,6 +229,7 @@ describe('useAuth same-tab verification return', () => {
           return new Response(
             JSON.stringify({
               accessToken: 'jwt_active',
+              expiresAt: nowMs + 120_000,
               user: {
                 id: 'amyg_1',
                 email: 'oauth@example.com',
@@ -234,24 +237,23 @@ describe('useAuth same-tab verification return', () => {
                 email_verified: true,
                 mfa_enabled: false,
               },
+              bridge: {
+                status: 'linked',
+                supabaseUserId: 'sb_1',
+                session: {
+                  access_token: 'sb_a',
+                  refresh_token: 'sb_r',
+                  user_id: 'sb_1',
+                  email: 'oauth@example.com',
+                },
+              },
             }),
             { status: 200, headers: { 'content-type': 'application/json' } },
           );
         }
         if (url === '/api/auth/supabase-session') {
-          return new Response(
-            JSON.stringify({
-              status: 'linked',
-              supabaseUserId: 'sb_1',
-              session: {
-                access_token: 'sb_a',
-                refresh_token: 'sb_r',
-                user_id: 'sb_1',
-                email: 'oauth@example.com',
-              },
-            }),
-            { status: 200, headers: { 'content-type': 'application/json' } },
-          );
+          bridgeCalls += 1;
+          return new Response('{}', { status: 200 });
         }
         if (url === '/api/auth/me') {
           meCalls += 1;
@@ -268,7 +270,10 @@ describe('useAuth same-tab verification return', () => {
             );
           }
           return new Response(
-            JSON.stringify({ error: 'Revoked', code: 'SESSION_REVOKED' }),
+            JSON.stringify({
+              error: 'Your session has expired. Please sign in again.',
+              code: 'SESSION_REVOKED',
+            }),
             { status: 401, headers: { 'content-type': 'application/json' } },
           );
         }
@@ -282,6 +287,7 @@ describe('useAuth same-tab verification return', () => {
       expect(result.current.loading).toBe(false);
     });
     expect(result.current.amygdalaUser?.name).toBe('Initial Name');
+    expect(bridgeCalls).toBe(0);
 
     nowMs += 15_000;
     window.dispatchEvent(new Event('focus'));
@@ -294,8 +300,7 @@ describe('useAuth same-tab verification return', () => {
     await waitFor(() => {
       expect(result.current.amygdalaUser).toBeNull();
     });
-    expect(result.current.error).toBe(
-      'Your session has been revoked by Amygdala. Please sign in again.',
-    );
+    expect(result.current.error).toBe('Your session has expired. Please sign in again.');
+    expect(result.current.errorCode).toBe('SESSION_REVOKED');
   });
 });

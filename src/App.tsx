@@ -94,6 +94,7 @@ export function App() {
       <AuthScreen
         key={`${auth.initialResetToken ?? 'no-reset'}:${auth.initialTurnstileToken ? 'ts' : 'no-ts'}:${auth.initialAuthDraft ? `${auth.initialAuthDraft.mode}:${auth.initialAuthDraft.email}` : 'no-draft'}`}
         error={auth.error}
+        errorCode={auth.errorCode}
         notice={auth.notice}
         theme={theme}
         loginRequiresTurnstile={auth.loginRequiresTurnstile}

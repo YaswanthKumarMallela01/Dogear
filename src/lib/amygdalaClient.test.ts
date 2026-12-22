@@ -3,9 +3,13 @@ import {
   amygdalaAuthFetch,
   AmygdalaHttpError,
   getMemoryAccessToken,
+  getSessionExpiresAtMs,
+  loginWithAmygdala,
+  parseExpiresAtMs,
   restoreAmygdalaSession,
   setMemoryAccessToken,
   setOnSessionExpired,
+  setSessionExpiresAt,
   signupWithAmygdala,
 } from './amygdalaClient';
 
@@ -84,26 +88,29 @@ describe('amygdalaClient', () => {
     expect(getMemoryAccessToken()).toBeNull();
   });
 
-  it('skips refresh loop and clears session immediately on 401 SESSION_REVOKED', async () => {
+  it('skips refresh loop and preserves API error message on 401 SESSION_REVOKED', async () => {
     setMemoryAccessToken('revoked_jwt');
     const expiredSpy = vi.fn();
     setOnSessionExpired(expiredSpy);
 
     const fetchMock = vi.fn(async () => {
       return new Response(
-        JSON.stringify({ error: 'Revoked', code: 'SESSION_REVOKED' }),
+        JSON.stringify({
+          error: 'Your session has expired. Please sign in again.',
+          code: 'SESSION_REVOKED',
+        }),
         { status: 401, headers: { 'content-type': 'application/json' } },
       );
     });
     vi.stubGlobal('fetch', fetchMock);
 
     await expect(amygdalaAuthFetch('/api/auth/me')).rejects.toThrow(
-      'Your session has been revoked by Amygdala. Please sign in again.',
+      'Your session has expired. Please sign in again.',
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(getMemoryAccessToken()).toBeNull();
     expect(expiredSpy).toHaveBeenCalledWith({
-      message: 'Your session has been revoked by Amygdala. Please sign in again.',
+      message: 'Your session has expired. Please sign in again.',
       code: 'SESSION_REVOKED',
     });
   });
@@ -194,5 +201,45 @@ describe('amygdalaClient', () => {
       turnstileToken: 'tok',
     });
     expect(res.user.name).toBe('Yaswanth');
+  });
+
+  it('stores expiresAt and automatically logs out when expiry timer fires', async () => {
+    vi.useFakeTimers();
+    try {
+      const expiredSpy = vi.fn();
+      setOnSessionExpired(expiredSpy);
+      const futureIso = new Date(Date.now() + 5_000).toISOString();
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          return new Response(
+            JSON.stringify({
+              accessToken: 'jwt_expiring',
+              expiresAt: futureIso,
+              user: { id: 'u1', email: 'a@b.com', email_verified: true, mfa_enabled: false },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }),
+      );
+
+      await loginWithAmygdala({ email: 'a@b.com', password: 'password123' });
+      expect(getSessionExpiresAtMs()).toBe(Date.parse(futureIso));
+      expect(getMemoryAccessToken()).toBe('jwt_expiring');
+
+      vi.advanceTimersByTime(5_001);
+      expect(getMemoryAccessToken()).toBeNull();
+      expect(getSessionExpiresAtMs()).toBeNull();
+      expect(expiredSpy).toHaveBeenCalledWith({
+        message: 'Your session has expired. Please sign in again.',
+        code: 'SESSION_REVOKED',
+      });
+
+      expect(parseExpiresAtMs(1_700_000_000)).toBe(1_700_000_000_000);
+      setSessionExpiresAt(null);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

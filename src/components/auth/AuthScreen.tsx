@@ -1,5 +1,19 @@
 import { useState, type FormEvent } from 'react';
-import { CheckCircle2, ArrowLeft, BookOpen, Eye, EyeOff, Flame, Highlighter, KeyRound, Loader2, Mail, ShieldCheck } from 'lucide-react';
+import {
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Eye,
+  EyeOff,
+  Flame,
+  Highlighter,
+  KeyRound,
+  Loader2,
+  Mail,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
 import type { MfaChallengeState } from '../../hooks/useAuth';
 import { TurnstileVerificationError, type PendingAuthDraft } from '../../lib/amygdalaTurnstile';
 import type { ReaderTheme } from '../../types/domain';
@@ -12,6 +26,7 @@ const CONTACT_EMAIL = 'amygdala.auth@gmail.com';
 
 interface AuthScreenProps {
   error: string | null;
+  errorCode?: string | null;
   notice: string | null;
   theme?: ReaderTheme;
   loginRequiresTurnstile?: boolean;
@@ -40,6 +55,7 @@ interface AuthScreenProps {
 
 export function AuthScreen({
   error,
+  errorCode = null,
   notice,
   theme = 'day',
   loginRequiresTurnstile = false,
@@ -78,11 +94,38 @@ export function AuthScreen({
   const [popupBlocked, setPopupBlocked] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [dismissedSpotlightFor, setDismissedSpotlightFor] = useState<string | null>(null);
 
   const needsHumanCheck =
     !mfaChallenge && (mode === 'signup' || (mode === 'signin' && loginRequiresTurnstile));
 
   const displayedError = localError ?? error;
+
+  const isBlockedAlert =
+    errorCode === 'USER_BLOCKED_BY_AMYGDALA' ||
+    /blocked by amygdala/i.test(error ?? '');
+  const isExpiredAlert =
+    /session has expired|token expired/i.test(error ?? '');
+  const isRevokedAlert =
+    errorCode === 'SESSION_REVOKED' ||
+    /session has been revoked|session.*revoked/i.test(error ?? '');
+  const isCriticalSessionAlert = Boolean(
+    error && !localError && (isBlockedAlert || isRevokedAlert || isExpiredAlert),
+  );
+  const alertKey = error ? `${errorCode ?? 'none'}:${error}` : null;
+  const showSpotlightModal = Boolean(
+    isCriticalSessionAlert && alertKey && dismissedSpotlightFor !== alertKey,
+  );
+  const criticalHeading = isBlockedAlert
+    ? 'Account blocked by Amygdala'
+    : isExpiredAlert
+      ? 'Your session has expired'
+      : 'Session revoked by Amygdala';
+  const criticalHint = isBlockedAlert
+    ? 'Access to your library has been paused for this account. Contact support if you believe this was a mistake.'
+    : isExpiredAlert
+      ? 'For your security, you were automatically signed out when your session timer ended. Sign in again to continue reading.'
+      : 'Your active session is no longer valid — it may have been revoked from Amygdala or replaced by a newer sign-in.';
 
   function switchMode(nextMode: AuthViewMode) {
     setMode(nextMode);
@@ -241,7 +284,50 @@ export function AuthScreen({
   }
 
   return (
-    <div className="flex min-h-dvh flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-4 text-[var(--text-primary)] lg:h-dvh lg:overflow-hidden lg:px-8 lg:py-6">
+    <div className="relative flex min-h-dvh flex-col items-center justify-center bg-[var(--bg-canvas)] px-4 py-4 text-[var(--text-primary)] lg:h-dvh lg:overflow-hidden lg:px-8 lg:py-6">
+      {showSpotlightModal && error && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="amygdala-alert-title"
+          aria-describedby="amygdala-alert-desc"
+        >
+          <div className="w-full max-w-md rounded-3xl border-2 border-[var(--danger-border)] bg-[var(--bg-surface)] p-7 text-center shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--danger-bg)] text-[var(--danger-text)]">
+              {isExpiredAlert && !isBlockedAlert ? (
+                <Clock className="h-7 w-7" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="h-7 w-7" aria-hidden="true" />
+              )}
+            </div>
+            <h2
+              id="amygdala-alert-title"
+              className="mt-4 text-xl font-semibold tracking-tight text-[var(--text-primary)]"
+            >
+              {criticalHeading}
+            </h2>
+            <p
+              id="amygdala-alert-desc"
+              className="mt-3 rounded-2xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-4 py-3 text-sm font-medium leading-relaxed text-[var(--danger-text)]"
+            >
+              {error}
+            </p>
+            <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+              {criticalHint}
+            </p>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setDismissedSpotlightFor(alertKey)}
+              className="mt-5 flex h-10 w-full items-center justify-center rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white shadow-xs transition hover:opacity-95"
+            >
+              Got it — sign in again
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="grid w-full max-w-6xl grid-cols-1 items-stretch gap-6 lg:max-h-[calc(100dvh-3rem)] lg:grid-cols-12 lg:gap-8">
         {/* Editorial Bookroom Showcase Panel */}
         <aside className="relative hidden overflow-hidden rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-7 shadow-sm lg:col-span-6 lg:flex lg:flex-col lg:justify-between lg:p-9">
@@ -344,6 +430,23 @@ export function AuthScreen({
             </div>
 
             <div className="my-auto py-3">
+
+            {isCriticalSessionAlert && error && !showSpotlightModal && (
+              <div
+                role="alert"
+                className="mb-3 flex items-start gap-2.5 rounded-2xl border-2 border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-left text-[var(--danger-text)]"
+              >
+                {isExpiredAlert && !isBlockedAlert ? (
+                  <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold">{criticalHeading}</p>
+                  <p className="mt-0.5 text-xs leading-snug">{error}</p>
+                </div>
+              </div>
+            )}
 
             {mfaChallenge ? (
               <div className="mt-4">
@@ -808,7 +911,7 @@ export function AuthScreen({
                     </div>
                   )}
 
-                  {displayedError && (
+                  {displayedError && !isCriticalSessionAlert && (
                     <div
                       role="alert"
                       className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-1.5 text-xs text-[var(--danger-text)]"

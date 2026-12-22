@@ -222,10 +222,13 @@ describe('amygdalaHandler', () => {
     expect(setCookie).toContain('Max-Age=0');
   });
 
-  it('preserves SESSION_REVOKED and clears cookie on /me', async () => {
+  it('preserves SESSION_REVOKED API error message and clears cookie on /me', async () => {
     const fetchImpl = vi.fn(async () => {
       return new Response(
-        JSON.stringify({ error: 'Revoked', code: 'SESSION_REVOKED' }),
+        JSON.stringify({
+          error: 'Your session has expired. Please sign in again.',
+          code: 'SESSION_REVOKED',
+        }),
         { status: 401, headers: { 'content-type': 'application/json' } },
       );
     });
@@ -242,11 +245,65 @@ describe('amygdalaHandler', () => {
     expect(res.status).toBe(401);
     const json = (await res.json()) as { error: string; code: string };
     expect(json.code).toBe('SESSION_REVOKED');
-    expect(json.error).toBe('Your session has been revoked by Amygdala. Please sign in again.');
+    expect(json.error).toBe('Your session has expired. Please sign in again.');
     const setCookie =
       typeof res.headers.getSetCookie === 'function'
         ? res.headers.getSetCookie().join('; ')
         : (res.headers.get('set-cookie') ?? '');
     expect(setCookie).toContain('Max-Age=0');
+  });
+
+  it('forwards expiresAt on login and refresh responses', async () => {
+    const expiresAt = '2026-12-22T12:00:00.000Z';
+    const fetchImpl = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          accessToken: 'jwt_access',
+          refreshToken: 'rt_secret',
+          expiresAt,
+          user: { id: 'amyg_1', email: 'reader@example.com', email_verified: true, mfa_enabled: false },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    const loginReq = new Request('https://dogear-32p.pages.dev/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'reader@example.com', password: 'password123' }),
+    });
+    const loginRes = await handleAuthRequest(loginReq, TEST_ENV, {
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    const loginJson = (await loginRes.json()) as { expiresAt?: string };
+    expect(loginJson.expiresAt).toBe(expiresAt);
+
+    const refreshFetch = vi.fn(async (url: RequestInfo | URL) => {
+      if (url.toString().endsWith('/v1/auth/refresh')) {
+        return new Response(
+          JSON.stringify({ accessToken: 'jwt_new', refreshToken: 'rt_new', expiresAt }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ id: 'amyg_1', email: 'reader@example.com', email_verified: true, mfa_enabled: false }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+    const refreshReq = new Request('https://dogear-32p.pages.dev/api/auth/refresh', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: 'dogear_amygdala_rt=rt_old' },
+      body: JSON.stringify({ includeBridge: true }),
+    });
+    const refreshRes = await handleAuthRequest(refreshReq, TEST_ENV, {
+      fetchImpl: refreshFetch as typeof fetch,
+      verifyJwt: async () => ({ sub: 'amyg_1', email: 'reader@example.com', iss: 'amygdala' }),
+    });
+    const refreshJson = (await refreshRes.json()) as {
+      expiresAt?: string;
+      bridgeError?: { code: string };
+    };
+    expect(refreshJson.expiresAt).toBe(expiresAt);
+    expect(refreshJson.bridgeError?.code).toBe('BRIDGE_NOT_CONFIGURED');
   });
 });

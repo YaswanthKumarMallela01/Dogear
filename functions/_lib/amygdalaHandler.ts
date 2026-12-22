@@ -112,7 +112,7 @@ function formatUpstreamError(
 
   let error =
     code === SESSION_REVOKED_CODE
-      ? SESSION_REVOKED_MESSAGE
+      ? rawError || SESSION_REVOKED_MESSAGE
       : normalizeStatusMessage(status, rawError);
 
   if (rawReason && !error.toLowerCase().includes(rawReason.toLowerCase())) {
@@ -371,7 +371,15 @@ export async function handleAuthRequest(
       if (refreshToken) {
         headers['set-cookie'] = buildRefreshCookieHeader(refreshToken, https);
       }
-      return jsonResponse({ accessToken, user }, 200, headers);
+      return jsonResponse(
+        {
+          accessToken,
+          user,
+          ...(upstream.data.expiresAt !== undefined ? { expiresAt: upstream.data.expiresAt } : {}),
+        },
+        200,
+        headers,
+      );
     }
 
     // 4. Login (direct tokens or MFA challenge)
@@ -421,7 +429,15 @@ export async function handleAuthRequest(
       if (refreshToken) {
         headers['set-cookie'] = buildRefreshCookieHeader(refreshToken, https);
       }
-      return jsonResponse({ accessToken, user }, 200, headers);
+      return jsonResponse(
+        {
+          accessToken,
+          user,
+          ...(upstream.data.expiresAt !== undefined ? { expiresAt: upstream.data.expiresAt } : {}),
+        },
+        200,
+        headers,
+      );
     }
 
     // 5. Silent token refresh using rotating HttpOnly cookie
@@ -496,7 +512,47 @@ export async function handleAuthRequest(
       if (nextRefreshToken) {
         headers['set-cookie'] = buildRefreshCookieHeader(nextRefreshToken, https);
       }
-      return jsonResponse({ accessToken, user }, 200, headers);
+
+      // Optionally bridge Supabase in the same request so startup skips a second Render /v1/auth/me call.
+      let bridge: unknown;
+      let bridgeError: { code: string; error: string } | undefined;
+      if (body.includeBridge === true) {
+        const currentSupabaseUserId =
+          typeof body.currentSupabaseUserId === 'string'
+            ? body.currentSupabaseUserId.trim()
+            : null;
+        try {
+          bridge = await bridgeAmygdalaToSupabase({
+            config: toBridgeConfig(env),
+            amygdalaUserId: user.id,
+            email: user.email,
+            name: user.name ?? undefined,
+            emailVerified: Boolean(user.email_verified),
+            currentSupabaseUserId,
+          });
+        } catch (err: unknown) {
+          if (err instanceof BridgeHttpError) {
+            bridgeError = { code: err.code, error: err.message };
+          } else {
+            bridgeError = {
+              code: 'BRIDGE_QUERY_FAILED',
+              error: err instanceof Error ? err.message : 'Could not connect your library session.',
+            };
+          }
+        }
+      }
+
+      return jsonResponse(
+        {
+          accessToken,
+          user,
+          ...(upstream.data.expiresAt !== undefined ? { expiresAt: upstream.data.expiresAt } : {}),
+          ...(bridge !== undefined ? { bridge } : {}),
+          ...(bridgeError ? { bridgeError } : {}),
+        },
+        200,
+        headers,
+      );
     }
 
     // 6. Store OAuth hash tokens safely (verify accessToken locally via JWKS + save HttpOnly cookie)
@@ -659,7 +715,15 @@ export async function handleAuthRequest(
       }
 
       if (accessToken) {
-        return jsonResponse({ accessToken, user: upstream.data.user }, 200, headers);
+        return jsonResponse(
+          {
+            accessToken,
+            user: upstream.data.user,
+            ...(upstream.data.expiresAt !== undefined ? { expiresAt: upstream.data.expiresAt } : {}),
+          },
+          200,
+          headers,
+        );
       }
 
       return jsonResponse(upstream.data, 200, headers);
