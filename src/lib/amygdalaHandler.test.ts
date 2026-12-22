@@ -491,4 +491,41 @@ describe('amygdalaHandler', () => {
     );
     expect(otpReq.status).toBe(200);
   });
+
+  it('forwards mfaToken in both Authorization header and JSON body on /mfa/verify when provided', async () => {
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      expect(url.toString()).toBe('https://amygdala.example.com/v1/auth/mfa/verify');
+      const headers = new Headers(init?.headers);
+      expect(headers.get('x-api-key')).toBe('amygdala_test_secret_key');
+      expect(headers.get('authorization')).toBe('Bearer mfa_challenge_tok');
+      expect(JSON.parse(String(init?.body ?? '{}'))).toEqual({
+        code: '549634',
+        mfaToken: 'mfa_challenge_tok',
+      });
+      return new Response(
+        JSON.stringify({
+          accessToken: 'jwt_after_mfa',
+          refreshToken: 'rt_after_mfa',
+          user: { id: 'u1', email: 'reader@example.com', email_verified: true, mfa_enabled: true },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    const res = await handleAuthRequest(
+      new Request('https://dogear-32p.pages.dev/api/auth/mfa/verify', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer mfa_challenge_tok',
+        },
+        body: JSON.stringify({ code: '549634', mfaToken: 'mfa_challenge_tok' }),
+      }),
+      TEST_ENV,
+      { fetchImpl: fetchImpl as typeof fetch },
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { accessToken: string };
+    expect(json.accessToken).toBe('jwt_after_mfa');
+  });
 });

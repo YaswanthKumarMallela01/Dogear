@@ -830,6 +830,11 @@ export async function handleAuthRequest(
         return jsonResponse({ error: 'Missing MFA or access token.' }, 401);
       }
 
+      const forwardBody: Record<string, unknown> = { code: body.code };
+      if (typeof body.mfaToken === 'string' && body.mfaToken.trim()) {
+        forwardBody.mfaToken = body.mfaToken.trim();
+      }
+
       const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/mfa/verify`, {
         method: 'POST',
         headers: {
@@ -837,7 +842,7 @@ export async function handleAuthRequest(
           'x-api-key': apiKey,
           authorization: `Bearer ${bearer}`,
         },
-        body: JSON.stringify({ code: body.code }),
+        body: JSON.stringify(forwardBody),
       });
 
       if (!upstream.ok || !upstream.data) {

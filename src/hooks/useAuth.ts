@@ -690,6 +690,7 @@ export function useAuth(): AuthState {
           /turnstile|captcha|verif|human|bot/i.test(err.message)
         ) {
           setLoginRequiresTurnstile(true);
+          setInitialTurnstileToken(null);
         }
         setError(err instanceof Error ? err.message : 'Unable to sign in.');
         setErrorCode(err instanceof AmygdalaHttpError ? (err.code ?? null) : null);
@@ -872,7 +873,11 @@ export function useAuth(): AuthState {
           setErrorCode(err.code);
           return false;
         }
-        setError(err instanceof Error ? err.message : 'Invalid verification code.');
+        const rawMessage = err instanceof Error ? err.message : 'Invalid verification code.';
+        const friendlyMessage = /^invalid token\.?$/i.test(rawMessage.trim())
+          ? 'Invalid token — your two-factor challenge may have expired or been rejected by Amygdala. Please go back and sign in again.'
+          : rawMessage;
+        setError(friendlyMessage);
         setErrorCode(err instanceof AmygdalaHttpError ? (err.code ?? null) : null);
         return false;
       }
@@ -954,7 +959,11 @@ export function useAuth(): AuthState {
           setErrorCode(err.code);
           return false;
         }
-        setError(err instanceof Error ? err.message : 'Invalid verification code.');
+        const rawMessage = err instanceof Error ? err.message : 'Invalid verification code.';
+        const friendlyMessage = /^invalid token\.?$/i.test(rawMessage.trim())
+          ? 'Invalid token — your two-factor challenge may have expired or been rejected by Amygdala. Please go back and sign in again.'
+          : rawMessage;
+        setError(friendlyMessage);
         setErrorCode(err instanceof AmygdalaHttpError ? (err.code ?? null) : null);
         return false;
       }

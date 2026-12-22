@@ -110,7 +110,10 @@ export function AuthScreen({
   const needsHumanCheck =
     !otpChallenge &&
     !mfaChallenge &&
-    (mode === 'signup' || (mode === 'signin' && loginRequiresTurnstile));
+    (mode === 'signup' || mode === 'signin');
+
+  // Avoid unused prop warning while keeping backwards compatibility for callers.
+  void loginRequiresTurnstile;
 
   const displayedError = localError ?? error;
 
@@ -1077,10 +1080,12 @@ export function AuthScreen({
                       {verifyingHuman
                         ? 'Waiting for verification...'
                         : mode === 'signin'
-                          ? loginRequiresTurnstile && !turnstileToken
-                            ? 'Verify & sign in'
-                            : 'Sign in'
-                          : 'Create account'}
+                          ? turnstileToken
+                            ? 'Sign in'
+                            : 'Verify & sign in'
+                          : turnstileToken
+                            ? 'Create account'
+                            : 'Verify & create account'}
                     </span>
                   </button>
                 </form>

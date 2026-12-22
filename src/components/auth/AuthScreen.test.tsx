@@ -5,10 +5,11 @@ import { TurnstileVerificationError } from '../../lib/amygdalaTurnstile';
 import { AuthScreen } from './AuthScreen';
 
 describe('AuthScreen', () => {
-  it('validates email and 8-char password before calling signIn', async () => {
+  it('validates email and 8-char password before calling onVerifyPopup or signIn', async () => {
     const user = userEvent.setup();
     const onSignIn = vi.fn().mockResolvedValue(true);
     const onSignUp = vi.fn().mockResolvedValue(true);
+    const onVerifyPopup = vi.fn().mockResolvedValue('ts_signin_token');
 
     render(
       <AuthScreen
@@ -16,24 +17,28 @@ describe('AuthScreen', () => {
         notice={null}
         onSignIn={onSignIn}
         onSignUp={onSignUp}
+        onVerifyPopup={onVerifyPopup}
         onClearMessages={vi.fn()}
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.click(screen.getByRole('button', { name: /Verify & sign in/i }));
     expect(screen.getByRole('alert')).toHaveTextContent('valid email');
+    expect(onVerifyPopup).not.toHaveBeenCalled();
     expect(onSignIn).not.toHaveBeenCalled();
 
     await user.type(screen.getByLabelText('Email'), 'reader@example.com');
     await user.type(screen.getByLabelText('Password'), '1234567');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.click(screen.getByRole('button', { name: /Verify & sign in/i }));
     expect(screen.getByRole('alert')).toHaveTextContent('at least 8 characters');
+    expect(onVerifyPopup).not.toHaveBeenCalled();
     expect(onSignIn).not.toHaveBeenCalled();
 
     await user.clear(screen.getByLabelText('Password'));
     await user.type(screen.getByLabelText('Password'), 'secret123');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(onSignIn).toHaveBeenCalledWith('reader@example.com', 'secret123', undefined);
+    await user.click(screen.getByRole('button', { name: /Verify & sign in/i }));
+    expect(onVerifyPopup).toHaveBeenCalledTimes(1);
+    expect(onSignIn).toHaveBeenCalledWith('reader@example.com', 'secret123', 'ts_signin_token');
   });
 
   it('requires Name on sign-up, verifies via popup in-page, and falls back on popup block', async () => {
@@ -62,18 +67,18 @@ describe('AuthScreen', () => {
     await user.click(screen.getByRole('tab', { name: 'Create account' }));
     await user.type(screen.getByLabelText('Email'), 'new@example.com');
     await user.type(screen.getByLabelText('Password'), 'secret123');
-    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    await user.click(screen.getByRole('button', { name: /Verify & create account/i }));
 
     expect(screen.getByRole('alert')).toHaveTextContent(/enter your name/i);
     expect(onVerifyPopup).not.toHaveBeenCalled();
 
     await user.type(screen.getByLabelText('Name'), 'Yashwanth');
-    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    await user.click(screen.getByRole('button', { name: /Verify & create account/i }));
 
     expect(screen.getByRole('alert')).toHaveTextContent(/popup blocked/i);
     expect(screen.getByRole('button', { name: /Verify in this tab/i })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    await user.click(screen.getByRole('button', { name: /Verify & create account/i }));
     expect(onVerifyPopup).toHaveBeenCalledTimes(2);
     expect(onSignUp).toHaveBeenCalledWith(
       'new@example.com',

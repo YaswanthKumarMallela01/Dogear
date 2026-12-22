@@ -545,7 +545,7 @@ export async function verifyMfaLoginChallenge(params: {
       'content-type': 'application/json',
       authorization: `Bearer ${params.mfaToken}`,
     },
-    body: JSON.stringify({ code: params.code }),
+    body: JSON.stringify({ code: params.code, mfaToken: params.mfaToken }),
   });
   const data = await parseJsonPayload(response);
   if (!response.ok || typeof data.accessToken !== 'string') {
