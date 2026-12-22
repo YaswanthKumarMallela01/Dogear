@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   AudioLines,
+  BookA,
   Bookmark,
   Highlighter,
   ListTree,
@@ -49,7 +50,7 @@ interface ReaderToolbarProps {
   onToggleMagnifier: () => void;
   onToggleBookmark: () => void;
   onToggleReadAloud?: () => void;
-  onOpenSidebar: (tab: 'toc' | 'bookmarks' | 'annotations' | 'search') => void;
+  onOpenSidebar: (tab: 'toc' | 'bookmarks' | 'annotations' | 'meanings' | 'search') => void;
   onUndo?: () => void;
   onRedo?: () => void;
   onThemeChange: (theme: ReaderTheme) => void;
@@ -302,6 +303,16 @@ export function ReaderToolbar({
             className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           >
             <Highlighter className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSidebar('meanings')}
+            aria-label="Saved meanings"
+            title="Saved meanings"
+            className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          >
+            <BookA className="h-4 w-4" aria-hidden="true" />
           </button>
 
           <div

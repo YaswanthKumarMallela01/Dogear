@@ -15,6 +15,7 @@ describe('ReaderToolbar', () => {
     const onRetrySave = vi.fn();
     const onUndo = vi.fn();
     const onRedo = vi.fn();
+    const onOpenSidebar = vi.fn();
 
     render(
       <ReaderToolbar
@@ -41,7 +42,7 @@ describe('ReaderToolbar', () => {
         onZoomReset={vi.fn()}
         onToggleMagnifier={onToggleMagnifier}
         onToggleBookmark={onToggleBookmark}
-        onOpenSidebar={vi.fn()}
+        onOpenSidebar={onOpenSidebar}
         onUndo={onUndo}
         onRedo={onRedo}
         onThemeChange={onThemeChange}
@@ -51,6 +52,9 @@ describe('ReaderToolbar', () => {
         onRetrySave={onRetrySave}
       />,
     );
+
+    await user.click(screen.getByRole('button', { name: 'Saved meanings' }));
+    expect(onOpenSidebar).toHaveBeenCalledWith('meanings');
 
     await user.click(screen.getByRole('button', { name: 'Undo' }));
     expect(onUndo).toHaveBeenCalledTimes(1);

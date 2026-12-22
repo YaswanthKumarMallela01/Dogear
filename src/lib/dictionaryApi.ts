@@ -201,6 +201,62 @@ export async function fetchBookWordDefinitions(
   }
 }
 
+function readAllLocalUserCache(userId: string): WordDefinition[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  const prefix = `dogear:word_definitions:${userId}:`;
+  const collected: WordDefinition[] = [];
+  try {
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (!key || !key.startsWith(prefix)) continue;
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        collected.push(...(parsed as WordDefinition[]));
+      }
+    }
+  } catch {
+    return collected;
+  }
+  return collected;
+}
+
+/**
+ * Fetches all saved word definitions across every book for a user, merging remote Supabase
+ * rows with any locally cached entries (so it still works before applying the SQL migration).
+ */
+export async function fetchAllUserWordDefinitions(userId: string): Promise<WordDefinition[]> {
+  const local = readAllLocalUserCache(userId);
+  const sortDefinitions = (items: WordDefinition[]) =>
+    [...items].sort((a, b) => a.pageNumber - b.pageNumber || a.word.localeCompare(b.word));
+
+  try {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase
+      .from('word_definitions')
+      .select('*')
+      .eq('user_id', userId)
+      .order('page_number', { ascending: true });
+
+    if (error) {
+      return sortDefinitions(local);
+    }
+
+    const mapped = ((data ?? []) as WordDefinitionRow[]).map(mapRow);
+    const byId = new Map<string, WordDefinition>();
+    for (const item of local) {
+      byId.set(item.id, item);
+    }
+    for (const item of mapped) {
+      byId.set(item.id, item);
+    }
+    return sortDefinitions([...byId.values()]);
+  } catch {
+    return sortDefinitions(local);
+  }
+}
+
 export async function saveWordDefinition(params: {
   userId: string;
   bookId: string;

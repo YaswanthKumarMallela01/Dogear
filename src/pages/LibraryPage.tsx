@@ -409,6 +409,12 @@ export function LibraryPage({
         onDeleteAccount && (
           <AccountSecurityModal
             amygdalaUser={amygdalaUser}
+            userId={user.id}
+            books={books}
+            onOpenBook={(book) => {
+              setShowAccountModal(false);
+              handleOpenBook(book);
+            }}
             onClose={() => setShowAccountModal(false)}
             onUpdateName={onUpdateProfileName}
             onEnrollMfa={onEnrollMfa}

@@ -1433,6 +1433,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
         bookmarks={bookmarks}
         highlights={highlights}
         notes={notes}
+        wordDefinitions={wordDefinitions}
         currentPage={currentPage}
         searchQuery={searchQuery}
         searchResult={searchResult}
@@ -1446,6 +1447,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
           setSidebarOpen(false);
         }}
         onDeleteBookmark={(id) => void handleDeleteBookmark(id)}
+        onDeleteWordDefinition={handleRemoveWordDefinition}
         onUpdateHighlightColor={handleUpdateHighlightColor}
         onDeleteHighlight={handleDeleteHighlight}
         onCreateNote={handleCreateNote}
