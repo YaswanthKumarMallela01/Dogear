@@ -87,6 +87,7 @@ export default defineConfig(({ mode }) => {
   const loaded = loadEnv(mode, process.cwd(), '');
   const serverEnv: ServerAuthEnv = {
     AMYGDALA_BASE_URL: loaded.AMYGDALA_BASE_URL,
+    AMYGDALA_PROJECT_ID: loaded.AMYGDALA_PROJECT_ID,
     AMYGDALA_API_KEY: loaded.AMYGDALA_API_KEY,
     VITE_SUPABASE_URL: loaded.VITE_SUPABASE_URL,
     VITE_SUPABASE_ANON_KEY: loaded.VITE_SUPABASE_ANON_KEY,

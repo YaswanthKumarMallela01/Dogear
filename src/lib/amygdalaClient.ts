@@ -109,13 +109,19 @@ export interface SessionExpiredInfo {
   code?: string;
 }
 
+interface SingleFlightRefreshResult {
+  token: string | null;
+  user?: AmygdalaUser;
+  expiresAt?: string | number | null;
+  bridge?: SupabaseBridgeResult;
+  bridgeError?: { code: string; error: string };
+  error?: { status: number; message: string; code?: string };
+}
+
 let memoryAccessToken: string | null = null;
 let memoryExpiresAtMs: number | null = null;
 let expiryTimerId: ReturnType<typeof setTimeout> | null = null;
-let inFlightRefresh: Promise<{
-  token: string | null;
-  error?: { status: number; message: string; code?: string };
-}> | null = null;
+let inFlightRefresh: Promise<SingleFlightRefreshResult> | null = null;
 let sessionExpiredHandler: ((info?: SessionExpiredInfo) => void) | null = null;
 
 function clearExpiryTimer(): void {
@@ -239,10 +245,10 @@ async function parseJsonPayload(response: Response): Promise<Record<string, unkn
   }
 }
 
-async function singleFlightRefresh(): Promise<{
-  token: string | null;
-  error?: { status: number; message: string; code?: string };
-}> {
+async function singleFlightRefresh(options?: {
+  includeBridge?: boolean;
+  currentSupabaseUserId?: string | null;
+}): Promise<SingleFlightRefreshResult> {
   if (inFlightRefresh) {
     return inFlightRefresh;
   }
@@ -253,7 +259,14 @@ async function singleFlightRefresh(): Promise<{
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: '{}',
+        body: JSON.stringify(
+          options?.includeBridge
+            ? {
+                includeBridge: true,
+                currentSupabaseUserId: options.currentSupabaseUserId ?? null,
+              }
+            : {},
+        ),
       });
 
       if (!response.ok) {
@@ -276,7 +289,17 @@ async function singleFlightRefresh(): Promise<{
       if (nextToken && 'expiresAt' in data) {
         setSessionExpiresAt(data.expiresAt as string | number | null);
       }
-      return { token: nextToken };
+      return {
+        token: nextToken,
+        user: data.user ? (data.user as AmygdalaUser) : undefined,
+        ...(data.expiresAt !== undefined
+          ? { expiresAt: data.expiresAt as string | number | null }
+          : {}),
+        ...(data.bridge ? { bridge: data.bridge as SupabaseBridgeResult } : {}),
+        ...(data.bridgeError
+          ? { bridgeError: data.bridgeError as { code: string; error: string } }
+          : {}),
+      };
     } catch {
       return { token: null };
     } finally {
@@ -529,64 +552,75 @@ export async function resendSignupOtpChallenge(signupOtpToken: string): Promise<
   return publicAuthPost<OtpResendResponse>('/api/auth/signup/resend-otp', { signupOtpToken });
 }
 
+export async function verifyOAuthMfaChallenge(params: {
+  mfaToken: string;
+  code: string;
+}): Promise<AuthSessionResult> {
+  const response = await fetch('/api/auth/mfa/verify', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${params.mfaToken}`,
+    },
+    body: JSON.stringify({ code: params.code, mfaToken: params.mfaToken }),
+  });
+  const data = await parseJsonPayload(response);
+  if (!response.ok || typeof data.accessToken !== 'string') {
+    throw new AmygdalaHttpError(
+      response.status,
+      mapFriendlyHttpError(response.status, data.error as string | undefined),
+      data.code as string | undefined,
+    );
+  }
+  setMemoryAccessToken(data.accessToken);
+  if ('expiresAt' in data) {
+    setSessionExpiresAt(data.expiresAt as string | number | null);
+  }
+  return {
+    accessToken: data.accessToken,
+    user: data.user as AmygdalaUser,
+    ...(data.expiresAt !== undefined
+      ? { expiresAt: data.expiresAt as string | number | null }
+      : {}),
+  };
+}
+
 export async function restoreAmygdalaSession(options?: {
   includeBridge?: boolean;
   currentSupabaseUserId?: string | null;
 }): Promise<AuthSessionResult | null> {
-  try {
-    const response = await fetch('/api/auth/refresh', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(
-        options?.includeBridge
-          ? {
-              includeBridge: true,
-              currentSupabaseUserId: options.currentSupabaseUserId ?? null,
-            }
-          : {},
-      ),
-    });
-    if (!response.ok) {
-      const data = await parseJsonPayload(response);
-      setMemoryAccessToken(null);
-      const code = typeof data.code === 'string' ? data.code : undefined;
-      if (code === AMYGDALA_ERROR_CODES.USER_BLOCKED) {
-        throw new AmygdalaHttpError(
-          response.status,
-          mapFriendlyHttpError(response.status, data.error as string | undefined),
-          code,
-        );
-      }
-      if (code === AMYGDALA_ERROR_CODES.SESSION_REVOKED) {
-        throw new AmygdalaHttpError(401, resolveRevokedMessage(data.error), code);
-      }
-      return null;
+  // Always share the global in-flight refresh promise to avoid atomic reuse revocation.
+  const result = await singleFlightRefresh(options);
+  if (!result.token) {
+    const code = result.error?.code;
+    if (code === AMYGDALA_ERROR_CODES.USER_BLOCKED) {
+      throw new AmygdalaHttpError(
+        result.error?.status ?? 403,
+        result.error?.message ?? 'This user has been blocked by Amygdala.',
+        code,
+      );
     }
-    const data = await parseJsonPayload(response);
-    if (typeof data.accessToken !== 'string' || !data.user) {
-      setMemoryAccessToken(null);
-      return null;
-    }
-    setMemoryAccessToken(data.accessToken);
-    if ('expiresAt' in data) {
-      setSessionExpiresAt(data.expiresAt as string | number | null);
-    }
-    return {
-      accessToken: data.accessToken,
-      user: data.user as AmygdalaUser,
-      ...(data.expiresAt !== undefined ? { expiresAt: data.expiresAt as string | number | null } : {}),
-      ...(data.bridge ? { bridge: data.bridge as SupabaseBridgeResult } : {}),
-      ...(data.bridgeError
-        ? { bridgeError: data.bridgeError as { code: string; error: string } }
-        : {}),
-    };
-  } catch (err: unknown) {
-    if (err instanceof AmygdalaHttpError) {
-      throw err;
+    if (code === AMYGDALA_ERROR_CODES.SESSION_REVOKED) {
+      throw new AmygdalaHttpError(
+        401,
+        result.error?.message ?? DEFAULT_SESSION_REVOKED_MESSAGE,
+        code,
+      );
     }
     return null;
   }
+  if (!result.user) {
+    setMemoryAccessToken(null);
+    return null;
+  }
+  return {
+    accessToken: result.token,
+    user: result.user,
+    ...(result.expiresAt !== undefined ? { expiresAt: result.expiresAt } : {}),
+    ...(result.bridge ? { bridge: result.bridge } : {}),
+    ...(result.bridgeError ? { bridgeError: result.bridgeError } : {}),
+  };
 }
 
 export async function storeOAuthCallbackSession(params: {

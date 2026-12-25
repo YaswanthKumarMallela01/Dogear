@@ -287,4 +287,45 @@ describe('amygdalaClient', () => {
     });
     expect(getMemoryAccessToken()).toBeNull();
   });
+
+  it('deduplicates concurrent restoreAmygdalaSession and amygdalaAuthFetch /refresh calls', async () => {
+    setMemoryAccessToken(null);
+    let refreshCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input.toString();
+        if (url === '/api/auth/refresh') {
+          refreshCalls += 1;
+          await new Promise((r) => setTimeout(r, 20));
+          return new Response(
+            JSON.stringify({
+              accessToken: 'jwt_deduped',
+              user: {
+                id: 'u1',
+                email: 'reader@example.com',
+                email_verified: true,
+                mfa_enabled: false,
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({ id: 'u1' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }),
+    );
+
+    const [restored, profile] = await Promise.all([
+      restoreAmygdalaSession(),
+      amygdalaAuthFetch<{ id: string }>('/api/auth/me'),
+    ]);
+
+    expect(refreshCalls).toBe(1);
+    expect(restored?.accessToken).toBe('jwt_deduped');
+    expect(profile.id).toBe('u1');
+  });
 });

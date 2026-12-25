@@ -101,6 +101,7 @@ export function App() {
         initialTurnstileToken={auth.initialTurnstileToken}
         initialAuthDraft={auth.initialAuthDraft}
         otpChallenge={auth.otpChallenge}
+        oauthMfaChallenge={auth.oauthMfaChallenge}
         initialResetToken={auth.initialResetToken}
         onThemeChange={(next) => void handleThemeChange(next, false)}
         onSignIn={auth.signIn}
@@ -111,6 +112,8 @@ export function App() {
         onVerifyOtp={auth.verifyOtpCode}
         onResendOtp={auth.resendOtpCode}
         onCancelOtp={auth.cancelOtpChallenge}
+        onVerifyOAuthMfa={auth.verifyOAuthMfa}
+        onCancelOAuthMfa={auth.cancelOAuthMfaChallenge}
         onOAuth={auth.startOAuth}
         onRequestPasswordReset={auth.requestPasswordReset}
         onConfirmPasswordReset={auth.confirmPasswordReset}

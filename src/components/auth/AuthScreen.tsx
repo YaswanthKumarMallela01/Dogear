@@ -15,7 +15,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import type { OtpChallengeState } from '../../hooks/useAuth';
+import type { OAuthMfaChallengeState, OtpChallengeState } from '../../hooks/useAuth';
 import { TurnstileVerificationError, type PendingAuthDraft } from '../../lib/amygdalaTurnstile';
 import type { ReaderTheme } from '../../types/domain';
 import { ThemeToggle } from '../layout/ThemeToggle';
@@ -34,6 +34,7 @@ interface AuthScreenProps {
   initialTurnstileToken?: string | null;
   initialAuthDraft?: PendingAuthDraft | null;
   otpChallenge?: OtpChallengeState | null;
+  oauthMfaChallenge?: OAuthMfaChallengeState | null;
   initialResetToken?: string | null;
   onThemeChange?: (nextTheme: ReaderTheme) => void;
   onSignIn: (email: string, password: string, turnstileToken?: string) => Promise<boolean>;
@@ -49,6 +50,8 @@ interface AuthScreenProps {
   onVerifyOtp?: (code: string) => Promise<boolean>;
   onResendOtp?: () => Promise<boolean>;
   onCancelOtp?: () => void;
+  onVerifyOAuthMfa?: (code: string) => Promise<boolean>;
+  onCancelOAuthMfa?: () => void;
   onOAuth?: (provider: 'google' | 'github') => void;
   onRequestPasswordReset?: (email: string) => Promise<boolean>;
   onConfirmPasswordReset?: (token: string, newPassword: string) => Promise<boolean>;
@@ -64,6 +67,7 @@ export function AuthScreen({
   initialTurnstileToken = null,
   initialAuthDraft = null,
   otpChallenge = null,
+  oauthMfaChallenge = null,
   initialResetToken = null,
   onThemeChange,
   onSignIn,
@@ -74,6 +78,8 @@ export function AuthScreen({
   onVerifyOtp,
   onResendOtp,
   onCancelOtp,
+  onVerifyOAuthMfa,
+  onCancelOAuthMfa,
   onOAuth,
   onRequestPasswordReset,
   onConfirmPasswordReset,
@@ -89,6 +95,7 @@ export function AuthScreen({
 
   const [otpCode, setOtpCode] = useState('');
   const [resendingOtp, setResendingOtp] = useState(false);
+  const [oauthMfaCode, setOAuthMfaCode] = useState('');
   const [resetToken, setResetToken] = useState(initialResetToken ?? '');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
@@ -102,6 +109,7 @@ export function AuthScreen({
 
   const needsHumanCheck =
     !otpChallenge &&
+    !oauthMfaChallenge &&
     (mode === 'signup' || mode === 'signin');
 
   // Avoid unused prop warning while keeping backwards compatibility for callers.
@@ -252,6 +260,28 @@ export function AuthScreen({
       await onResendOtp?.();
     } finally {
       setResendingOtp(false);
+    }
+  }
+
+  async function handleOAuthMfaSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLocalError(null);
+
+    const cleaned = oauthMfaCode.trim();
+    const digitsOnly = cleaned.replace(/\s+/g, '');
+    if (!digitsOnly) {
+      setLocalError('Enter your 6-digit authenticator code or a recovery code.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const ok = await onVerifyOAuthMfa?.(digitsOnly);
+      if (ok) {
+        setOAuthMfaCode('');
+      }
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -559,6 +589,67 @@ export function AuthScreen({
                       </button>
                     )}
                   </div>
+                </form>
+              </div>
+            ) : oauthMfaChallenge ? (
+              <div className="mt-4">
+                <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+                  <ShieldCheck className="h-4.5 w-4.5" aria-hidden="true" />
+                </div>
+                <h1 className="mt-3 text-xl font-semibold tracking-tight">
+                  Two-factor verification
+                </h1>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  Enter the 6-digit code from your authenticator app or a recovery code to finish
+                  signing in.
+                </p>
+
+                <form onSubmit={handleOAuthMfaSubmit} className="mt-4 space-y-3" noValidate>
+                  <div>
+                    <label htmlFor="auth-oauth-mfa-code" className="block text-xs font-medium">
+                      Authenticator or recovery code
+                    </label>
+                    <input
+                      id="auth-oauth-mfa-code"
+                      type="text"
+                      autoComplete="one-time-code"
+                      value={oauthMfaCode}
+                      onChange={(e) => setOAuthMfaCode(e.target.value)}
+                      placeholder="123456 or recovery code"
+                      className="mt-1 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-center font-mono text-base tracking-[0.2em] text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                    />
+                  </div>
+
+                  {displayedError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger-text)]"
+                    >
+                      {displayedError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-sm font-medium text-white transition hover:opacity-95 disabled:opacity-60"
+                  >
+                    {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                    <span>Verify &amp; sign in</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOAuthMfaCode('');
+                      setLocalError(null);
+                      onCancelOAuthMfa?.();
+                    }}
+                    className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Back to sign in</span>
+                  </button>
                 </form>
               </div>
             ) : mode === 'forgot' ? (

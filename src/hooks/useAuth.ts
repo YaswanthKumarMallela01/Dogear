@@ -23,6 +23,7 @@ import {
   storeOAuthCallbackSession,
   updateAmygdalaProfileName,
   verifyLoginOtpChallenge,
+  verifyOAuthMfaChallenge,
   verifySignupOtpChallenge,
   type AmygdalaConfig,
   type AmygdalaUser,
@@ -62,6 +63,11 @@ export interface OtpChallengeState {
   name?: string;
 }
 
+export interface OAuthMfaChallengeState {
+  mfaToken: string;
+  expiresAt?: string | null;
+}
+
 export interface AuthState {
   isConfigured: boolean;
   loading: boolean;
@@ -72,6 +78,7 @@ export interface AuthState {
   loginFailureCount: number;
   loginRequiresTurnstile: boolean;
   otpChallenge: OtpChallengeState | null;
+  oauthMfaChallenge: OAuthMfaChallengeState | null;
   initialResetToken: string | null;
   initialTurnstileToken: string | null;
   initialAuthDraft: PendingAuthDraft | null;
@@ -95,6 +102,8 @@ export interface AuthState {
   verifyOtpCode: (code: string) => Promise<boolean>;
   resendOtpCode: () => Promise<boolean>;
   cancelOtpChallenge: () => void;
+  verifyOAuthMfa: (code: string) => Promise<boolean>;
+  cancelOAuthMfaChallenge: () => void;
   startOAuth: (provider: 'google' | 'github') => void;
   requestPasswordReset: (email: string) => Promise<boolean>;
   confirmPasswordReset: (token: string, newPassword: string) => Promise<boolean>;
@@ -122,6 +131,7 @@ let cachedBootPromise: Promise<{
     bridgeError?: { code: string; error: string };
   } | null;
   otpChallenge: OtpChallengeState | null;
+  oauthMfaChallenge?: OAuthMfaChallengeState | null;
   oauthError: string | null;
   oauthErrorCode: string | null;
   turnstileRedirectToken: string | null;
@@ -146,14 +156,34 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
         configPromise,
         restored: null,
         otpChallenge: null,
+        oauthMfaChallenge: null,
         oauthError: urlParams.oauthError,
-        oauthErrorCode: /blocked by amygdala/i.test(urlParams.oauthError)
-          ? AMYGDALA_ERROR_CODES.USER_BLOCKED
-          : /revoked|expired/i.test(urlParams.oauthError)
-            ? AMYGDALA_ERROR_CODES.SESSION_REVOKED
-            : null,
+        oauthErrorCode:
+          urlParams.oauthErrorCode ??
+          (/blocked by amygdala/i.test(urlParams.oauthError)
+            ? AMYGDALA_ERROR_CODES.USER_BLOCKED
+            : /revoked|expired/i.test(urlParams.oauthError)
+              ? AMYGDALA_ERROR_CODES.SESSION_REVOKED
+              : null),
         turnstileRedirectToken: null,
         authDraft: rawDraft,
+      };
+    }
+
+    if (urlParams.oauthMfaRequired && urlParams.oauthMfaToken) {
+      return {
+        urlParams,
+        configPromise,
+        restored: null,
+        otpChallenge: null,
+        oauthMfaChallenge: {
+          mfaToken: urlParams.oauthMfaToken,
+          expiresAt: urlParams.oauthMfaExpiresAt,
+        },
+        oauthError: null,
+        oauthErrorCode: null,
+        turnstileRedirectToken: null,
+        authDraft: null,
       };
     }
 
@@ -367,6 +397,7 @@ export function useAuth(): AuthState {
   const [loginFailureCount, setLoginFailureCount] = useState<number>(0);
   const [loginRequiresTurnstile, setLoginRequiresTurnstile] = useState<boolean>(false);
   const [otpChallenge, setOtpChallenge] = useState<OtpChallengeState | null>(null);
+  const [oauthMfaChallenge, setOAuthMfaChallenge] = useState<OAuthMfaChallengeState | null>(null);
   const [initialResetToken, setInitialResetToken] = useState<string | null>(null);
   const [initialTurnstileToken, setInitialTurnstileToken] = useState<string | null>(null);
   const [initialAuthDraft, setInitialAuthDraft] = useState<PendingAuthDraft | null>(null);
@@ -392,6 +423,7 @@ export function useAuth(): AuthState {
     setAmygdalaUser(null);
     setSession(null);
     setOtpChallenge(null);
+    setOAuthMfaChallenge(null);
     setBridgeStatus('idle');
     setBridgeEmail(null);
     setBridgeErrorCode(null);
@@ -491,6 +523,9 @@ export function useAuth(): AuthState {
         }
         if (boot.otpChallenge) {
           setOtpChallenge(boot.otpChallenge);
+        }
+        if (boot.oauthMfaChallenge) {
+          setOAuthMfaChallenge(boot.oauthMfaChallenge);
         }
         if (boot.oauthError) {
           setError(boot.oauthError);
@@ -968,11 +1003,64 @@ export function useAuth(): AuthState {
     setAmygdalaUser(updated);
   }, []);
 
+  const verifyOAuthMfa = useCallback(
+    async (code: string): Promise<boolean> => {
+      if (!oauthMfaChallenge) {
+        setError('Two-factor session expired. Please sign in again.');
+        return false;
+      }
+      if (oauthMfaChallenge.expiresAt) {
+        const expMs = Date.parse(oauthMfaChallenge.expiresAt);
+        if (Number.isFinite(expMs) && Date.now() >= expMs) {
+          setOAuthMfaChallenge(null);
+          setError('Your two-factor verification challenge has expired. Please sign in again.');
+          setErrorCode(AMYGDALA_ERROR_CODES.SESSION_REVOKED);
+          return false;
+        }
+      }
+      setError(null);
+      setNotice(null);
+      try {
+        const res = await verifyOAuthMfaChallenge({
+          mfaToken: oauthMfaChallenge.mfaToken,
+          code: code.trim(),
+        });
+        setOAuthMfaChallenge(null);
+        setAmygdalaUser(res.user);
+        lastLiveCheckRef.current = Date.now();
+        await syncSupabaseSession();
+        return true;
+      } catch (err: unknown) {
+        if (
+          err instanceof AmygdalaHttpError &&
+          err.code === AMYGDALA_ERROR_CODES.USER_BLOCKED
+        ) {
+          await clearLocalSessionState();
+          setError(err.message);
+          setErrorCode(err.code);
+          return false;
+        }
+        setError(err instanceof Error ? err.message : 'Invalid verification code.');
+        setErrorCode(err instanceof AmygdalaHttpError ? (err.code ?? null) : null);
+        return false;
+      }
+    },
+    [clearLocalSessionState, oauthMfaChallenge, syncSupabaseSession],
+  );
+
+  const cancelOAuthMfaChallenge = useCallback(() => {
+    setOAuthMfaChallenge(null);
+    setError(null);
+    setErrorCode(null);
+    setNotice(null);
+  }, []);
+
   const signOut = useCallback(async (): Promise<void> => {
     setError(null);
     setErrorCode(null);
     setNotice(null);
     setOtpChallenge(null);
+    setOAuthMfaChallenge(null);
     clearAllCachedBooks();
     await clearAllCachedPdfs();
     await logoutFromAmygdala();
@@ -1021,6 +1109,7 @@ export function useAuth(): AuthState {
     loginFailureCount,
     loginRequiresTurnstile,
     otpChallenge,
+    oauthMfaChallenge,
     initialResetToken,
     initialTurnstileToken,
     initialAuthDraft,
@@ -1039,6 +1128,8 @@ export function useAuth(): AuthState {
     verifyOtpCode,
     resendOtpCode,
     cancelOtpChallenge,
+    verifyOAuthMfa,
+    cancelOAuthMfaChallenge,
     startOAuth,
     requestPasswordReset,
     confirmPasswordReset,

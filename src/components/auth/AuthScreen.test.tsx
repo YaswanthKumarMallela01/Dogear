@@ -275,4 +275,27 @@ describe('AuthScreen', () => {
     await user.click(screen.getByRole('button', { name: 'Verify code' }));
     expect(onVerifyOtp).toHaveBeenCalledWith('123456');
   });
+
+  it('renders OAuth MFA challenge accepting 6-digit TOTP or recovery code', async () => {
+    const user = userEvent.setup();
+    const onVerifyOAuthMfa = vi.fn().mockResolvedValue(true);
+
+    render(
+      <AuthScreen
+        error={null}
+        notice={null}
+        oauthMfaChallenge={{ mfaToken: 'mfa_oauth_1' }}
+        onSignIn={vi.fn()}
+        onSignUp={vi.fn()}
+        onVerifyOAuthMfa={onVerifyOAuthMfa}
+        onCancelOAuthMfa={vi.fn()}
+        onClearMessages={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Two-factor verification')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Authenticator or recovery code'), 'ABCD-EFGH');
+    await user.click(screen.getByRole('button', { name: /Verify & sign in/i }));
+    expect(onVerifyOAuthMfa).toHaveBeenCalledWith('ABCD-EFGH');
+  });
 });

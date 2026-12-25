@@ -1,18 +1,28 @@
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
 
+export const DEFAULT_AMYGDALA_AUDIENCE = '624587f3-9286-4d57-be3a-989838fe2ce1';
+
 export interface VerifiedAmygdalaClaims extends JWTPayload {
   sub: string;
   email: string;
   name?: string;
   mfa_verified?: boolean;
   iss: string;
+  aud?: string | string[];
 }
 
 const jwksCacheByUrl = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
-function getCachedJwks(baseUrl: string): ReturnType<typeof createRemoteJWKSet> {
+/**
+ * Builds the dynamic JWKS endpoint URL (no hardcoded kid; jose handles RFC 7638 kid lookup & rotation).
+ */
+export function buildAmygdalaJwksUrl(baseUrl: string): string {
   const normalizedBase = baseUrl.replace(/\/+$/, '');
-  const jwksUrl = `${normalizedBase}/v1/auth/.well-known/jwks.json`;
+  return `${normalizedBase}/.well-known/jwks.json`;
+}
+
+function getCachedJwks(baseUrl: string): ReturnType<typeof createRemoteJWKSet> {
+  const jwksUrl = buildAmygdalaJwksUrl(baseUrl);
   const existing = jwksCacheByUrl.get(jwksUrl);
   if (existing) {
     return existing;
@@ -27,11 +37,13 @@ function getCachedJwks(baseUrl: string): ReturnType<typeof createRemoteJWKSet> {
 }
 
 /**
- * Verifies an Amygdala RS256 access token locally using cached JWKS keys.
+ * Verifies an Amygdala RS256 access token locally using cached dynamic JWKS keys.
+ * Enforces algorithms: ['RS256'], issuer: 'amygdala', audience: projectId, and header typ === 'at+jwt'.
  */
 export async function verifyAmygdalaAccessToken(
   token: string,
   baseUrl: string,
+  audience: string = DEFAULT_AMYGDALA_AUDIENCE,
 ): Promise<VerifiedAmygdalaClaims> {
   const trimmed = token.trim();
   if (!trimmed) {
@@ -39,11 +51,16 @@ export async function verifyAmygdalaAccessToken(
   }
 
   const jwks = getCachedJwks(baseUrl);
-  const { payload } = await jwtVerify(trimmed, jwks, {
+  const { payload, protectedHeader } = await jwtVerify(trimmed, jwks, {
     issuer: 'amygdala',
+    audience,
     algorithms: ['RS256'],
+    typ: 'at+jwt',
   });
 
+  if (protectedHeader.typ !== 'at+jwt') {
+    throw new Error('Invalid access token typ header.');
+  }
   if (typeof payload.sub !== 'string' || !payload.sub.trim()) {
     throw new Error('Token missing subject claim.');
   }

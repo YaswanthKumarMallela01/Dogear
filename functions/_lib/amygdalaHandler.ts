@@ -5,7 +5,12 @@ import {
   parseCookie,
   REFRESH_COOKIE_NAME,
 } from './cookies.ts';
-import { extractBearerToken, verifyAmygdalaAccessToken, type VerifiedAmygdalaClaims } from './jwtVerifier.ts';
+import {
+  DEFAULT_AMYGDALA_AUDIENCE,
+  extractBearerToken,
+  verifyAmygdalaAccessToken,
+  type VerifiedAmygdalaClaims,
+} from './jwtVerifier.ts';
 import {
   bridgeAmygdalaToSupabase,
   BridgeHttpError,
@@ -15,6 +20,7 @@ import {
 
 export interface ServerAuthEnv {
   AMYGDALA_BASE_URL?: string;
+  AMYGDALA_PROJECT_ID?: string;
   AMYGDALA_API_KEY?: string;
   VITE_SUPABASE_URL?: string;
   VITE_SUPABASE_ANON_KEY?: string;
@@ -24,10 +30,34 @@ export interface ServerAuthEnv {
 
 export interface HandlerDeps {
   fetchImpl?: typeof fetch;
-  verifyJwt?: (token: string, baseUrl: string) => Promise<VerifiedAmygdalaClaims>;
+  verifyJwt?: (token: string, baseUrl: string, audience?: string) => Promise<VerifiedAmygdalaClaims>;
 }
 
 const DEFAULT_AMYGDALA_BASE_URL = 'https://amygdala-api-37nt.onrender.com';
+const PRODUCTION_APP_ORIGIN = 'https://dogear-32p.pages.dev';
+
+/**
+ * Strictly validates that /verify-bot and OAuth callback origins match either
+ * the exact production origin or local development (localhost / 127.0.0.1).
+ */
+export function isAllowedAppOrigin(origin: string): boolean {
+  if (!origin || origin === '*') return false;
+  if (origin === PRODUCTION_APP_ORIGIN) return true;
+  try {
+    const parsed = new URL(origin);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function getProjectId(env: ServerAuthEnv): string {
+  const raw = (env.AMYGDALA_PROJECT_ID ?? '').trim();
+  return raw || DEFAULT_AMYGDALA_AUDIENCE;
+}
 
 interface UpstreamUser {
   id: string;
@@ -292,6 +322,7 @@ export async function handleAuthRequest(
   const subPath = url.pathname.replace(/^\/api\/auth/, '') || '/';
   const method = request.method.toUpperCase();
   const baseUrl = getBaseUrl(env);
+  const projectId = getProjectId(env);
   const https = isHttpsRequest(request);
 
   try {
@@ -321,8 +352,13 @@ export async function handleAuthRequest(
         } catch {
           return jsonResponse({ error: 'Invalid redirect_uri parameter.' }, 400);
         }
-        if (parsedRedirect.origin !== url.origin) {
-          return jsonResponse({ error: 'redirect_uri must match current application origin.' }, 403);
+        if (parsedRedirect.origin !== url.origin || !isAllowedAppOrigin(parsedRedirect.origin)) {
+          return jsonResponse(
+            {
+              error: `redirect_uri origin must be ${PRODUCTION_APP_ORIGIN} (or localhost in dev).`,
+            },
+            403,
+          );
         }
         target.searchParams.set('redirect_uri', parsedRedirect.toString());
       } else {
@@ -333,8 +369,13 @@ export async function handleAuthRequest(
         } catch {
           return jsonResponse({ error: 'Invalid origin parameter.' }, 400);
         }
-        if (parsedOrigin.origin !== url.origin) {
-          return jsonResponse({ error: 'origin must match current application origin.' }, 403);
+        if (parsedOrigin.origin !== url.origin || !isAllowedAppOrigin(parsedOrigin.origin)) {
+          return jsonResponse(
+            {
+              error: `origin must be ${PRODUCTION_APP_ORIGIN} (or localhost in dev).`,
+            },
+            403,
+          );
         }
         target.searchParams.set('origin', parsedOrigin.origin);
       }
@@ -361,8 +402,13 @@ export async function handleAuthRequest(
         return jsonResponse({ error: 'Invalid redirect_uri parameter.' }, 400);
       }
 
-      if (parsedRedirect.origin !== url.origin) {
-        return jsonResponse({ error: 'redirect_uri must match current application origin.' }, 403);
+      if (parsedRedirect.origin !== url.origin || !isAllowedAppOrigin(parsedRedirect.origin)) {
+        return jsonResponse(
+          {
+            error: `redirect_uri origin must be ${PRODUCTION_APP_ORIGIN} (or localhost in dev).`,
+          },
+          403,
+        );
       }
 
       const target = new URL(`${baseUrl}/v1/auth/oauth/${provider}`);
@@ -618,10 +664,13 @@ export async function handleAuthRequest(
 
       let claims: VerifiedAmygdalaClaims;
       try {
-        claims = await verifyJwt(accessToken, baseUrl);
+        claims = await verifyJwt(accessToken, baseUrl, projectId);
       } catch {
         return jsonResponse(
-          { error: 'Refreshed token failed signature verification.' },
+          {
+            error: 'Your session is no longer valid (token failed verification). Please sign in again.',
+            code: SESSION_REVOKED_CODE,
+          },
           401,
           { 'set-cookie': buildClearRefreshCookieHeader(https) },
         );
@@ -708,9 +757,16 @@ export async function handleAuthRequest(
 
       let claims: VerifiedAmygdalaClaims;
       try {
-        claims = await verifyJwt(accessToken, baseUrl);
+        claims = await verifyJwt(accessToken, baseUrl, projectId);
       } catch {
-        return jsonResponse({ error: 'OAuth access token failed signature verification.' }, 401);
+        return jsonResponse(
+          {
+            error: 'OAuth access token failed verification. Please sign in again.',
+            code: SESSION_REVOKED_CODE,
+          },
+          401,
+          { 'set-cookie': buildClearRefreshCookieHeader(https) },
+        );
       }
 
       const meRes = await fetchMeUpstream(fetchImpl, baseUrl, apiKey, accessToken);
@@ -818,7 +874,62 @@ export async function handleAuthRequest(
       return jsonResponse(upstream.data ?? { ok: true }, 200);
     }
 
-    // Authenticated routes below verify the Amygdala RS256 JWT locally using cached JWKS first.
+    // 8b. OAuth MFA challenge verification (handles #mfa_required=true callback; accepts 6-digit TOTP or recovery code)
+    if (subPath === '/mfa/verify' && method === 'POST') {
+      const body = await parseBodyJson(request);
+      const bearer =
+        extractBearerToken(request) ||
+        (typeof body.mfaToken === 'string' ? body.mfaToken.trim() : '');
+
+      if (!bearer) {
+        return jsonResponse({ error: 'Missing MFA verification token.' }, 401);
+      }
+
+      const forwardBody: Record<string, unknown> = { code: body.code };
+      if (typeof body.mfaToken === 'string' && body.mfaToken.trim()) {
+        forwardBody.mfaToken = body.mfaToken.trim();
+      }
+
+      const upstream = await callUpstreamJson(fetchImpl, `${baseUrl}/v1/auth/mfa/verify`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': apiKey,
+          authorization: `Bearer ${bearer}`,
+        },
+        body: JSON.stringify(forwardBody),
+      });
+
+      if (!upstream.ok || !upstream.data) {
+        const errBody = formatUpstreamError(upstream.status, upstream.data);
+        const headers: Record<string, string> = {};
+        if (errBody.code === USER_BLOCKED_CODE || errBody.code === SESSION_REVOKED_CODE) {
+          headers['set-cookie'] = buildClearRefreshCookieHeader(https);
+        }
+        return jsonResponse(errBody, upstream.status, headers);
+      }
+
+      const accessToken = upstream.data.accessToken as string | undefined;
+      const refreshToken = upstream.data.refreshToken as string | undefined;
+      const headers: Record<string, string> = {};
+      if (refreshToken) {
+        headers['set-cookie'] = buildRefreshCookieHeader(refreshToken, https);
+      }
+      if (accessToken) {
+        return jsonResponse(
+          {
+            accessToken,
+            user: upstream.data.user,
+            ...(upstream.data.expiresAt !== undefined ? { expiresAt: upstream.data.expiresAt } : {}),
+          },
+          200,
+          headers,
+        );
+      }
+      return jsonResponse(upstream.data, 200, headers);
+    }
+
+    // Authenticated routes below verify the Amygdala RS256 JWT locally using cached dynamic JWKS first.
     const bearerToken = extractBearerToken(request);
     if (!bearerToken) {
       return jsonResponse({ error: 'Missing Bearer access token.' }, 401);
@@ -826,9 +937,16 @@ export async function handleAuthRequest(
 
     let claims: VerifiedAmygdalaClaims;
     try {
-      claims = await verifyJwt(bearerToken, baseUrl);
+      claims = await verifyJwt(bearerToken, baseUrl, projectId);
     } catch {
-      return jsonResponse({ error: 'Invalid or expired access token.' }, 401);
+      return jsonResponse(
+        {
+          error: 'Your session has expired or is no longer valid. Please sign in again.',
+          code: SESSION_REVOKED_CODE,
+        },
+        401,
+        { 'set-cookie': buildClearRefreshCookieHeader(https) },
+      );
     }
 
     // 9. Current user profile (/me GET, PATCH, DELETE)

@@ -37,4 +37,32 @@ describe('extractUrlAuthParams', () => {
     expect(window.location.pathname).toBe('/');
     expect(window.location.search).toBe('');
   });
+
+  it('extracts OAuth #mfa_required challenge params and clears the hash', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/#mfa_required=true&mfa_token=mfa_xyz&expires_at=2026-12-25T10%3A00%3A00Z',
+    );
+
+    const parsed = extractUrlAuthParams();
+    expect(parsed.oauthMfaRequired).toBe(true);
+    expect(parsed.oauthMfaToken).toBe('mfa_xyz');
+    expect(parsed.oauthMfaExpiresAt).toBe('2026-12-25T10:00:00Z');
+    expect(window.location.hash).toBe('');
+  });
+
+  it('maps #error_code=OAUTH_EMAIL_UNVERIFIED and USER_BLOCKED_BY_AMYGDALA to clear messages', () => {
+    window.history.replaceState(null, '', '/#error_code=OAUTH_EMAIL_UNVERIFIED');
+    const unverified = extractUrlAuthParams();
+    expect(unverified.oauthErrorCode).toBe('OAUTH_EMAIL_UNVERIFIED');
+    expect(unverified.oauthError).toMatch(/has not verified this email/i);
+    expect(window.location.hash).toBe('');
+
+    window.history.replaceState(null, '', '/#error_code=USER_BLOCKED_BY_AMYGDALA');
+    const blocked = extractUrlAuthParams();
+    expect(blocked.oauthErrorCode).toBe('USER_BLOCKED_BY_AMYGDALA');
+    expect(blocked.oauthError).toBe('This user has been blocked by Amygdala.');
+    expect(window.location.hash).toBe('');
+  });
 });

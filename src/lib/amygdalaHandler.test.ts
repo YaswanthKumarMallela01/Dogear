@@ -84,6 +84,13 @@ describe('amygdalaHandler', () => {
       verifyJwt,
     });
     expect(res.status).toBe(401);
+    const json = (await res.json()) as { code?: string };
+    expect(json.code).toBe('SESSION_REVOKED');
+    const setCookie =
+      typeof res.headers.getSetCookie === 'function'
+        ? res.headers.getSetCookie().join('; ')
+        : (res.headers.get('set-cookie') ?? '');
+    expect(setCookie).toContain('Max-Age=0');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -494,5 +501,64 @@ describe('amygdalaHandler', () => {
       { fetchImpl: fetchImpl as typeof fetch },
     );
     expect(otpReq.status).toBe(200);
+  });
+
+  it('rejects non-production preview origins on /verify-bot and /oauth/google while allowing prod and localhost', async () => {
+    const previewReq = new Request(
+      'https://preview.dogear-32p.pages.dev/api/auth/verify-bot?origin=https://preview.dogear-32p.pages.dev',
+      { method: 'GET' },
+    );
+    expect((await handleAuthRequest(previewReq, TEST_ENV)).status).toBe(403);
+
+    const previewOAuth = new Request(
+      'https://preview.dogear-32p.pages.dev/api/auth/oauth/google?redirect_uri=https://preview.dogear-32p.pages.dev/',
+      { method: 'GET' },
+    );
+    expect((await handleAuthRequest(previewOAuth, TEST_ENV)).status).toBe(403);
+
+    const localOAuth = new Request(
+      'http://localhost:5173/api/auth/oauth/google?redirect_uri=http://localhost:5173/',
+      { method: 'GET' },
+    );
+    expect((await handleAuthRequest(localOAuth, TEST_ENV)).status).toBe(302);
+  });
+
+  it('forwards OAuth MFA challenge verification to /v1/auth/mfa/verify', async () => {
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      expect(url.toString()).toBe('https://amygdala.example.com/v1/auth/mfa/verify');
+      const headers = new Headers(init?.headers);
+      expect(headers.get('x-api-key')).toBe('amygdala_test_secret_key');
+      expect(headers.get('authorization')).toBe('Bearer mfa_oauth_tok');
+      expect(JSON.parse(String(init?.body ?? '{}'))).toEqual({
+        code: '123456',
+        mfaToken: 'mfa_oauth_tok',
+      });
+      return new Response(
+        JSON.stringify({
+          accessToken: 'jwt_oauth_mfa',
+          refreshToken: 'rt_oauth_mfa',
+          expiresAt: '2026-12-25T12:00:00Z',
+          user: { id: 'u1', email: 'reader@example.com', email_verified: true, mfa_enabled: true },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    const res = await handleAuthRequest(
+      new Request('https://dogear-32p.pages.dev/api/auth/mfa/verify', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer mfa_oauth_tok',
+        },
+        body: JSON.stringify({ code: '123456', mfaToken: 'mfa_oauth_tok' }),
+      }),
+      TEST_ENV,
+      { fetchImpl: fetchImpl as typeof fetch },
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { accessToken: string; expiresAt: string };
+    expect(json.accessToken).toBe('jwt_oauth_mfa');
+    expect(json.expiresAt).toBe('2026-12-25T12:00:00Z');
   });
 });
