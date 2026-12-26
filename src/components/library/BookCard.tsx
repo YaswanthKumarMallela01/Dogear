@@ -1,5 +1,9 @@
-import { BookOpen, CheckCircle2, Pencil, Trash2 } from 'lucide-react';
-import { calculateProgressPercent, formatLastReadDate } from '../../lib/bookFormatters';
+import { BookOpen, CheckCircle2, Pencil, RotateCcw, Trash2, Trophy } from 'lucide-react';
+import {
+  calculateProgressPercent,
+  formatLastReadDate,
+  isBookCompleted,
+} from '../../lib/bookFormatters';
 import type { BookWithProgress } from '../../lib/libraryApi';
 import { formatBytes } from '../../lib/storageLimits';
 
@@ -22,15 +26,20 @@ export function BookCard({
 }: BookCardProps) {
   const currentPage = book.progress?.currentPage ?? null;
   const percent = calculateProgressPercent(currentPage, book.totalPages);
+  const completed = isBookCompleted(currentPage, book.totalPages);
   const lastReadLabel = formatLastReadDate(book.progress?.lastReadAt ?? null);
 
   return (
-    <article className="flex flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xs transition hover:shadow-md">
+    <article
+      className={`flex flex-col overflow-hidden rounded-2xl border bg-[var(--bg-surface)] shadow-xs transition hover:shadow-md ${
+        completed ? 'border-[var(--success-border)]' : 'border-[var(--border-subtle)]'
+      }`}
+    >
       <button
         type="button"
         onClick={() => onOpen(book)}
         disabled={opening}
-        className="group relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden bg-[var(--bg-elevated)] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+        className="group relative flex aspect-[3/4] max-h-[300px] w-full items-center justify-center overflow-hidden bg-[var(--bg-elevated)] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
         aria-label={`Open ${book.title}`}
       >
         {book.coverDataUrl ? (
@@ -39,21 +48,31 @@ export function BookCard({
             alt={`Cover of ${book.title}`}
             loading="lazy"
             decoding="async"
-            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.02]"
+            className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-[1.02]"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center">
-            <BookOpen className="h-10 w-10 text-[var(--accent-primary)] opacity-70" />
+          <div className="flex h-full w-full flex-col items-center justify-center p-5 text-center">
+            <BookOpen className="h-9 w-9 text-[var(--accent-primary)] opacity-70" />
             <span className="mt-3 line-clamp-3 text-sm font-medium text-[var(--text-primary)]">
               {book.title}
             </span>
           </div>
         )}
 
+        {completed && (
+          <span
+            title="You finished this book"
+            className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-emerald-700/90 px-2 py-0.5 text-[11px] font-medium text-white shadow-xs backdrop-blur-xs"
+          >
+            <Trophy className="h-3 w-3" aria-hidden="true" />
+            Finished
+          </span>
+        )}
+
         {isCached && (
           <span
             title="Cached locally on this device"
-            className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs"
+            className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-xs"
           >
             <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
             Cached
@@ -61,41 +80,59 @@ export function BookCard({
         )}
       </button>
 
-      <div className="flex flex-1 flex-col p-4">
-        <h2 className="line-clamp-2 text-base font-semibold leading-snug text-[var(--text-primary)]">
+      <div className="flex flex-1 flex-col p-3">
+        <h2 className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--text-primary)]">
           {book.title}
         </h2>
-        <p className="mt-0.5 line-clamp-1 text-xs text-[var(--text-secondary)]">
+        <p className="mt-0.5 line-clamp-1 text-[11px] text-[var(--text-secondary)]">
           {book.author || 'Unknown author'}
         </p>
 
-        <div className="mt-4 space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span>{percent}% read</span>
+        <div className="mt-3 space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+            {completed ? (
+              <span className="inline-flex items-center gap-1 font-medium text-[var(--success-text)]">
+                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                100% · Finished
+              </span>
+            ) : (
+              <span>{percent}% read</span>
+            )}
             <span>
-              {currentPage ? `Page ${currentPage} of ${book.totalPages}` : `${book.totalPages} pages`}
+              {completed
+                ? `${book.totalPages} pages`
+                : currentPage
+                  ? `Page ${currentPage} of ${book.totalPages}`
+                  : `${book.totalPages} pages`}
             </span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
             <div
-              className="h-full rounded-full bg-[var(--accent-primary)] transition-all"
+              className={`h-full rounded-full transition-all ${
+                completed ? 'bg-emerald-600 dark:bg-emerald-400' : 'bg-[var(--accent-primary)]'
+              }`}
               style={{ width: `${percent}%` }}
             />
           </div>
-          <div className="flex items-center justify-between pt-1 text-[11px] text-[var(--text-secondary)]">
+          <div className="flex items-center justify-between pt-0.5 text-[11px] text-[var(--text-secondary)]">
             <span>Last read: {lastReadLabel}</span>
             <span>{formatBytes(book.fileSizeBytes)}</span>
           </div>
         </div>
 
-        <div className="mt-4 flex items-center gap-2 pt-1">
+        <div className="mt-3 flex items-center gap-1.5 pt-0.5">
           <button
             type="button"
             onClick={() => onOpen(book)}
             disabled={opening}
-            className="flex-1 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-95 disabled:opacity-60"
+            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-60 ${
+              completed
+                ? 'border border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)] hover:opacity-90'
+                : 'bg-[var(--accent-primary)] text-white hover:opacity-95'
+            }`}
           >
-            {opening ? 'Opening...' : 'Open'}
+            {completed && !opening && <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />}
+            <span>{opening ? 'Opening...' : completed ? 'Read again' : 'Open'}</span>
           </button>
           <button
             type="button"
@@ -103,7 +140,7 @@ export function BookCard({
             aria-label={`Edit details for ${book.title}`}
             className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           >
-            <Pencil className="h-4 w-4" aria-hidden="true" />
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -111,7 +148,7 @@ export function BookCard({
             aria-label={`Delete ${book.title}`}
             className="rounded-lg border border-[var(--border-subtle)] p-1.5 text-[var(--text-secondary)] transition hover:border-[var(--danger-border)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]"
           >
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>

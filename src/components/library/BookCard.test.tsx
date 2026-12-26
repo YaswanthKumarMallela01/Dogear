@@ -1,7 +1,13 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { calculateProgressPercent, formatLastReadDate } from '../../lib/bookFormatters';
+import {
+  calculateProgressPercent,
+  formatLastReadDate,
+  formatReaderFirstName,
+  getTimeOfDayGreeting,
+  isBookCompleted,
+} from '../../lib/bookFormatters';
 import type { BookWithProgress } from '../../lib/libraryApi';
 import { BookCard } from './BookCard';
 
@@ -26,10 +32,18 @@ const sampleBook: BookWithProgress = {
 };
 
 describe('BookCard', () => {
-  it('computes progress percentage and last read label', () => {
+  it('computes progress percentage, completion, greeting helpers, and last read label', () => {
     expect(calculateProgressPercent(50, 200)).toBe(25);
     expect(calculateProgressPercent(null, 200)).toBe(0);
+    expect(isBookCompleted(200, 200)).toBe(true);
+    expect(isBookCompleted(199, 200)).toBe(false);
+    expect(isBookCompleted(null, 200)).toBe(false);
     expect(formatLastReadDate(null)).toBe('Not opened yet');
+    expect(formatReaderFirstName('YASWANTH KUMAR')).toBe('Yaswanth');
+    expect(formatReaderFirstName('   ')).toBeNull();
+    expect(getTimeOfDayGreeting(new Date('2026-12-26T09:00:00'))).toBe('Good morning');
+    expect(getTimeOfDayGreeting(new Date('2026-12-26T14:00:00'))).toBe('Good afternoon');
+    expect(getTimeOfDayGreeting(new Date('2026-12-26T20:00:00'))).toBe('Good evening');
   });
 
   it('renders book metadata, progress, cached indicator, and action buttons', async () => {
@@ -63,5 +77,37 @@ describe('BookCard', () => {
 
     await user.click(screen.getByRole('button', { name: /Delete The Art of Reading/i }));
     expect(onDelete).toHaveBeenCalledWith(sampleBook);
+  });
+
+  it('highlights completed books with Finished badge and Read again button', async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    const completedBook: BookWithProgress = {
+      ...sampleBook,
+      progress: {
+        id: 'prog-done',
+        userId: 'user-1',
+        bookId: 'book-1',
+        currentPage: 200,
+        lastReadAt: '2026-12-26T15:30:00Z',
+      },
+    };
+
+    render(
+      <BookCard
+        book={completedBook}
+        isCached={false}
+        opening={false}
+        onOpen={onOpen}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Finished')).toBeInTheDocument();
+    expect(screen.getByText('100% · Finished')).toBeInTheDocument();
+    const readAgainBtn = screen.getByRole('button', { name: 'Read again' });
+    await user.click(readAgainBtn);
+    expect(onOpen).toHaveBeenCalledWith(completedBook);
   });
 });

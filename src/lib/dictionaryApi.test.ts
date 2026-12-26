@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   extractLookupWord,
   fetchAllUserWordDefinitions,
+  fetchAllUserWordDefinitionsWithStatus,
   findHoveredDefinition,
   lookupWordDefinition,
 } from './dictionaryApi';
@@ -11,6 +12,7 @@ import type { WordDefinition } from '../types/domain';
 describe('dictionaryApi', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    vi.restoreAllMocks();
   });
 
   it('extracts clean lookup words and rejects multi-sentence selections', () => {
@@ -77,7 +79,7 @@ describe('dictionaryApi', () => {
     expect(findHoveredDefinition(defs, 0.8, 0.1)).toBeNull();
   });
 
-  it('aggregates saved word definitions across multiple books from local cache when table is unavailable', async () => {
+  it('aggregates saved word definitions across multiple books and reports migration_missing when table is unavailable', async () => {
     vi.spyOn(supabaseModule, 'getSupabaseClient').mockReturnValue({
       from: () => ({
         select: () => ({
@@ -114,10 +116,60 @@ describe('dictionaryApi', () => {
     window.localStorage.setItem('dogear:word_definitions:u1:book-a', JSON.stringify([defBookA]));
     window.localStorage.setItem('dogear:word_definitions:u1:book-b', JSON.stringify([defBookB]));
 
-    const all = await fetchAllUserWordDefinitions('u1');
-    expect(all.map((d) => `${d.bookId}:${d.word}`)).toEqual([
+    const result = await fetchAllUserWordDefinitionsWithStatus('u1');
+    expect(result.syncStatus).toBe('migration_missing');
+    expect(result.unsyncedCount).toBe(2);
+    expect(result.items.map((d) => `${d.bookId}:${d.word}`)).toEqual([
       'book-b:lucid',
       'book-a:ephemeral',
     ]);
+
+    const all = await fetchAllUserWordDefinitions('u1');
+    expect(all).toHaveLength(2);
+  });
+
+  it('auto-backfills local-only definitions and replaces legacy non-UUID IDs without duplicating', async () => {
+    const upsertSpy = vi.fn((row: Record<string, unknown>) => ({
+      select: () => ({
+        single: async () => ({
+          data: {
+            ...row,
+            created_at: '2026-12-26T10:00:00Z',
+          },
+          error: null,
+        }),
+      }),
+    }));
+
+    vi.spyOn(supabaseModule, 'getSupabaseClient').mockReturnValue({
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            order: async () => ({ data: [], error: null }),
+          }),
+        }),
+        upsert: upsertSpy,
+      }),
+    } as unknown as ReturnType<typeof supabaseModule.getSupabaseClient>);
+
+    const legacyLocal: WordDefinition = {
+      id: 'legacy-non-uuid',
+      userId: 'u1',
+      bookId: 'book-a',
+      pageNumber: 7,
+      word: 'resilience',
+      meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'Capacity to recover.' }] }],
+      rects: [],
+      createdAt: '2026-12-20T00:00:00Z',
+    };
+    window.localStorage.setItem('dogear:word_definitions:u1:book-a', JSON.stringify([legacyLocal]));
+
+    const result = await fetchAllUserWordDefinitionsWithStatus('u1');
+    expect(upsertSpy).toHaveBeenCalledTimes(1);
+    expect(result.syncStatus).toBe('synced');
+    expect(result.unsyncedCount).toBe(0);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].word).toBe('resilience');
+    expect(result.items[0].id).not.toBe('legacy-non-uuid');
   });
 });

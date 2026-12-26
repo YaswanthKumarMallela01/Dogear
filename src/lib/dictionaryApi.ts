@@ -169,6 +169,112 @@ export async function lookupWordDefinition(
   };
 }
 
+export type WordDefinitionsSyncStatus = 'synced' | 'migration_missing' | 'offline_or_error';
+
+export interface WordDefinitionsSyncResult {
+  items: WordDefinition[];
+  syncStatus: WordDefinitionsSyncStatus;
+  unsyncedCount: number;
+  syncError?: string;
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function generateDefinitionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function sortDefinitions(items: WordDefinition[]): WordDefinition[] {
+  return [...items].sort((a, b) => a.pageNumber - b.pageNumber || a.word.localeCompare(b.word));
+}
+
+async function backfillLocalDefinitions(
+  userId: string,
+  localOnly: WordDefinition[],
+): Promise<{
+  syncedItems: WordDefinition[];
+  replacedIds: Set<string>;
+  remainingUnsynced: number;
+  syncStatus: WordDefinitionsSyncStatus;
+  syncError?: string;
+}> {
+  if (localOnly.length === 0) {
+    return {
+      syncedItems: [],
+      replacedIds: new Set<string>(),
+      remainingUnsynced: 0,
+      syncStatus: 'synced',
+    };
+  }
+
+  const supabase = getSupabaseClient();
+  const syncedItems: WordDefinition[] = [];
+  const replacedIds = new Set<string>();
+  let remainingUnsynced = 0;
+  let syncStatus: WordDefinitionsSyncStatus = 'synced';
+  let syncError: string | undefined;
+
+  for (const item of localOnly) {
+    const safeId = UUID_REGEX.test(item.id) ? item.id : generateDefinitionId();
+    try {
+      const { data, error } = await supabase
+        .from('word_definitions')
+        .upsert(
+          {
+            id: safeId,
+            user_id: userId,
+            book_id: item.bookId,
+            page_number: item.pageNumber,
+            word: item.word,
+            phonetic: item.phonetic ?? null,
+            meanings: item.meanings,
+            rects: item.rects,
+          },
+          { onConflict: 'id' },
+        )
+        .select('*')
+        .single();
+
+      if (error) {
+        if (isMissingTableError(error)) {
+          return {
+            syncedItems,
+            replacedIds,
+            remainingUnsynced: localOnly.length - syncedItems.length,
+            syncStatus: 'migration_missing',
+            syncError: error.message,
+          };
+        }
+        remainingUnsynced += 1;
+        syncStatus = 'offline_or_error';
+        syncError = error.message;
+        continue;
+      }
+
+      if (data) {
+        const saved = mapRow(data as WordDefinitionRow);
+        syncedItems.push(saved);
+        if (item.id !== saved.id) {
+          replacedIds.add(item.id);
+        }
+      }
+    } catch (err: unknown) {
+      remainingUnsynced += 1;
+      syncStatus = 'offline_or_error';
+      syncError = err instanceof Error ? err.message : 'Network error during sync.';
+    }
+  }
+
+  return { syncedItems, replacedIds, remainingUnsynced, syncStatus, syncError };
+}
+
 export async function fetchBookWordDefinitions(
   userId: string,
   bookId: string,
@@ -184,20 +290,34 @@ export async function fetchBookWordDefinitions(
       .order('page_number', { ascending: true });
 
     if (error) {
-      if (isMissingTableError(error)) {
-        return local;
-      }
-      return local;
+      return sortDefinitions(local);
     }
 
     const mapped = ((data ?? []) as WordDefinitionRow[]).map(mapRow);
-    // Keep any local-only definitions that haven't synced yet alongside remote rows.
     const remoteIds = new Set(mapped.map((item) => item.id));
-    const merged = [...mapped, ...local.filter((item) => !remoteIds.has(item.id))];
-    writeLocalCache(userId, bookId, mapped.length > 0 ? mapped : merged);
-    return mapped.length > 0 ? mapped : merged;
+    const localOnly = local.filter((item) => !remoteIds.has(item.id));
+
+    // Automatically push any laptop/local-only saved meanings to Supabase so phones see them too.
+    let pushed: WordDefinition[] = [];
+    let replacedIds = new Set<string>();
+    if (localOnly.length > 0 && typeof supabase.from('word_definitions').upsert === 'function') {
+      const backfill = await backfillLocalDefinitions(userId, localOnly);
+      pushed = backfill.syncedItems;
+      replacedIds = backfill.replacedIds;
+    }
+
+    const mergedById = new Map<string, WordDefinition>();
+    for (const item of localOnly) {
+      if (!replacedIds.has(item.id)) mergedById.set(item.id, item);
+    }
+    for (const item of mapped) mergedById.set(item.id, item);
+    for (const item of pushed) mergedById.set(item.id, item);
+
+    const merged = sortDefinitions([...mergedById.values()]);
+    writeLocalCache(userId, bookId, merged);
+    return merged;
   } catch {
-    return local;
+    return sortDefinitions(local);
   }
 }
 
@@ -223,13 +343,13 @@ function readAllLocalUserCache(userId: string): WordDefinition[] {
 }
 
 /**
- * Fetches all saved word definitions across every book for a user, merging remote Supabase
- * rows with any locally cached entries (so it still works before applying the SQL migration).
+ * Fetches all saved word definitions across every book for a user, backfilling any local-only
+ * entries into Supabase so definitions saved on one device appear on every other device.
  */
-export async function fetchAllUserWordDefinitions(userId: string): Promise<WordDefinition[]> {
+export async function fetchAllUserWordDefinitionsWithStatus(
+  userId: string,
+): Promise<WordDefinitionsSyncResult> {
   const local = readAllLocalUserCache(userId);
-  const sortDefinitions = (items: WordDefinition[]) =>
-    [...items].sort((a, b) => a.pageNumber - b.pageNumber || a.word.localeCompare(b.word));
 
   try {
     const supabase = getSupabaseClient();
@@ -240,21 +360,74 @@ export async function fetchAllUserWordDefinitions(userId: string): Promise<WordD
       .order('page_number', { ascending: true });
 
     if (error) {
-      return sortDefinitions(local);
+      return {
+        items: sortDefinitions(local),
+        syncStatus: isMissingTableError(error) ? 'migration_missing' : 'offline_or_error',
+        unsyncedCount: local.length,
+        syncError: error.message,
+      };
     }
 
     const mapped = ((data ?? []) as WordDefinitionRow[]).map(mapRow);
+    const remoteIds = new Set(mapped.map((item) => item.id));
+    const localOnly = local.filter((item) => !remoteIds.has(item.id));
+
+    let syncStatus: WordDefinitionsSyncStatus = 'synced';
+    let unsyncedCount = 0;
+    let syncError: string | undefined;
+    let pushed: WordDefinition[] = [];
+    let replacedIds = new Set<string>();
+
+    if (localOnly.length > 0 && typeof supabase.from('word_definitions').upsert === 'function') {
+      const backfill = await backfillLocalDefinitions(userId, localOnly);
+      pushed = backfill.syncedItems;
+      replacedIds = backfill.replacedIds;
+      unsyncedCount = backfill.remainingUnsynced;
+      syncStatus = backfill.syncStatus;
+      syncError = backfill.syncError;
+    } else if (localOnly.length > 0) {
+      unsyncedCount = localOnly.length;
+    }
+
     const byId = new Map<string, WordDefinition>();
     for (const item of local) {
-      byId.set(item.id, item);
+      if (!replacedIds.has(item.id)) byId.set(item.id, item);
     }
-    for (const item of mapped) {
-      byId.set(item.id, item);
+    for (const item of mapped) byId.set(item.id, item);
+    for (const item of pushed) byId.set(item.id, item);
+
+    const allItems = sortDefinitions([...byId.values()]);
+
+    // Refresh per-book local caches from the authoritative merged list.
+    const byBook = new Map<string, WordDefinition[]>();
+    for (const item of allItems) {
+      const arr = byBook.get(item.bookId) ?? [];
+      arr.push(item);
+      byBook.set(item.bookId, arr);
     }
-    return sortDefinitions([...byId.values()]);
-  } catch {
-    return sortDefinitions(local);
+    for (const [bookId, bookItems] of byBook.entries()) {
+      writeLocalCache(userId, bookId, bookItems);
+    }
+
+    return {
+      items: allItems,
+      syncStatus,
+      unsyncedCount,
+      ...(syncError ? { syncError } : {}),
+    };
+  } catch (err: unknown) {
+    return {
+      items: sortDefinitions(local),
+      syncStatus: 'offline_or_error',
+      unsyncedCount: local.length,
+      syncError: err instanceof Error ? err.message : 'Unable to reach Supabase.',
+    };
   }
+}
+
+export async function fetchAllUserWordDefinitions(userId: string): Promise<WordDefinition[]> {
+  const result = await fetchAllUserWordDefinitionsWithStatus(userId);
+  return result.items;
 }
 
 export async function saveWordDefinition(params: {
@@ -264,10 +437,7 @@ export async function saveWordDefinition(params: {
   lookup: DictionaryLookupResult;
   rects: NormalizedRect[];
 }): Promise<WordDefinition> {
-  const newId =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const newId = generateDefinitionId();
 
   const optimistic: WordDefinition = {
     id: newId,
@@ -303,9 +473,6 @@ export async function saveWordDefinition(params: {
       .single();
 
     if (error) {
-      if (isMissingTableError(error)) {
-        return optimistic;
-      }
       return optimistic;
     }
 

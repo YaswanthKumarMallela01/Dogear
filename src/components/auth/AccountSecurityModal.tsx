@@ -1,16 +1,22 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  AlertTriangle,
   BookA,
   BookOpen,
   CheckCircle2,
   Loader2,
+  RefreshCw,
   Shield,
   Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
 import type { AmygdalaUser } from '../../lib/amygdalaClient';
-import { deleteWordDefinition, fetchAllUserWordDefinitions } from '../../lib/dictionaryApi';
+import {
+  deleteWordDefinition,
+  fetchAllUserWordDefinitionsWithStatus,
+  type WordDefinitionsSyncStatus,
+} from '../../lib/dictionaryApi';
 import type { BookWithProgress } from '../../lib/libraryApi';
 import type { WordDefinition } from '../../types/domain';
 
@@ -44,9 +50,14 @@ export function AccountSecurityModal({
   const [deletingAccount, setDeletingAccount] = useState(false);
 
   const [savedMeanings, setSavedMeanings] = useState<WordDefinition[]>([]);
-  const [loadedMeaningsForUser, setLoadedMeaningsForUser] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<WordDefinitionsSyncStatus>('synced');
+  const [unsyncedCount, setUnsyncedCount] = useState(0);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncRetryToken, setSyncRetryToken] = useState(0);
+  const [loadedMeaningsKey, setLoadedMeaningsKey] = useState<string | null>(null);
   const [meaningsFilter, setMeaningsFilter] = useState('');
-  const loadingMeanings = Boolean(userId) && loadedMeaningsForUser !== userId;
+  const currentLoadKey = userId ? `${userId}:${syncRetryToken}` : '';
+  const loadingMeanings = Boolean(userId) && loadedMeaningsKey !== currentLoadKey;
 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -54,19 +65,23 @@ export function AccountSecurityModal({
   useEffect(() => {
     if (!userId) return;
     let active = true;
-    fetchAllUserWordDefinitions(userId)
-      .then((items) => {
+    const keyForRun = `${userId}:${syncRetryToken}`;
+    fetchAllUserWordDefinitionsWithStatus(userId)
+      .then((result) => {
         if (!active) return;
-        setSavedMeanings(items);
+        setSavedMeanings(result.items);
+        setSyncStatus(result.syncStatus);
+        setUnsyncedCount(result.unsyncedCount);
+        setSyncError(result.syncError ?? null);
       })
       .finally(() => {
-        if (active) setLoadedMeaningsForUser(userId);
+        if (active) setLoadedMeaningsKey(keyForRun);
       });
 
     return () => {
       active = false;
     };
-  }, [userId]);
+  }, [syncRetryToken, userId]);
 
   const booksById = useMemo(() => {
     const map = new Map<string, BookWithProgress>();
@@ -224,8 +239,61 @@ export function AccountSecurityModal({
 
         {activeTab === 'meanings' && userId ? (
           <div className="mt-5 space-y-4">
+            {!loadingMeanings && syncStatus === 'migration_missing' && (
+              <div
+                role="alert"
+                className="flex flex-col gap-2 rounded-xl border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-2.5 text-xs text-[var(--warn-text)] sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <p className="leading-relaxed">
+                    Cross-device sync isn&apos;t active yet because the{' '}
+                    <code className="rounded bg-black/5 px-1 py-0.5 font-mono text-[11px]">
+                      word_definitions
+                    </code>{' '}
+                    table is missing. Apply{' '}
+                    <code className="rounded bg-black/5 px-1 py-0.5 font-mono text-[11px]">
+                      supabase/migrations/202612200002_word_definitions.sql
+                    </code>{' '}
+                    in Supabase SQL Editor, then tap Retry sync on your laptop to upload{' '}
+                    {unsyncedCount > 0 ? `${unsyncedCount} saved meaning${unsyncedCount === 1 ? '' : 's'}` : 'saved meanings'}.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSyncRetryToken((n) => n + 1)}
+                  className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-[var(--warn-border)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--warn-text)] hover:opacity-90"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  Retry sync
+                </button>
+              </div>
+            )}
+
+            {!loadingMeanings && syncStatus === 'offline_or_error' && (
+              <div
+                role="alert"
+                className="flex flex-col gap-2 rounded-xl border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3.5 py-2.5 text-xs text-[var(--warn-text)] sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <p className="leading-relaxed">
+                    Showing locally saved meanings only ({syncError ?? 'unable to reach cloud sync'}).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSyncRetryToken((n) => n + 1)}
+                  className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-[var(--warn-border)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--warn-text)] hover:opacity-90"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  Retry sync
+                </button>
+              </div>
+            )}
+
             {savedMeanings.length > 0 && (
-              <div>
+              <div className="flex items-center gap-2">
                 <label htmlFor="profile-meanings-filter" className="sr-only">
                   Filter saved meanings across books
                 </label>
@@ -235,8 +303,14 @@ export function AccountSecurityModal({
                   value={meaningsFilter}
                   onChange={(e) => setMeaningsFilter(e.target.value)}
                   placeholder="Filter by word, definition, or book title..."
-                  className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                  className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
                 />
+                {!loadingMeanings && syncStatus === 'synced' && (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--success-bg)] px-2.5 py-1 text-[10px] font-medium text-[var(--success-text)]">
+                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                    Synced
+                  </span>
+                )}
               </div>
             )}
 

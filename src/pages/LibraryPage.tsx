@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { BookOpen, Flame, Loader2, LogOut, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
+import { BookOpen, Flame, Loader2, LogOut, Plus, RefreshCw, ShieldCheck, Trophy } from 'lucide-react';
 import type { AmygdalaUser } from '../lib/amygdalaClient';
 import { AccountSecurityModal } from '../components/auth/AccountSecurityModal';
+import {
+  formatReaderFirstName,
+  getTimeOfDayGreeting,
+  isBookCompleted,
+} from '../lib/bookFormatters';
 import { computeStreaks } from '../lib/habitStats';
 import {
   fetchBooksWithProgress,
@@ -143,6 +148,31 @@ export function LibraryPage({
     [sessions, settings.dailyGoalTarget, settings.dailyGoalUnit],
   );
 
+  const firstName = useMemo(
+    () => formatReaderFirstName(amygdalaUser?.name),
+    [amygdalaUser?.name],
+  );
+  const greeting = useMemo(() => getTimeOfDayGreeting(), []);
+  const completedCount = useMemo(
+    () => books.filter((b) => isBookCompleted(b.progress?.currentPage ?? null, b.totalPages)).length,
+    [books],
+  );
+  const inProgressCount = useMemo(
+    () =>
+      books.filter(
+        (b) =>
+          (b.progress?.currentPage ?? 0) > 0 &&
+          !isBookCompleted(b.progress?.currentPage ?? null, b.totalPages),
+      ).length,
+    [books],
+  );
+
+  const welcomeSubtitle = streaks.todayGoalMet
+    ? "Today's reading goal is complete — enjoy the next chapter."
+    : streaks.currentStreak > 0
+      ? `Keep your ${streaks.currentStreak}-day streak going — even a few quiet pages count.`
+      : 'A calm space to pick up where you left off.';
+
   function handleOpenBook(book: BookWithProgress) {
     onOpenBook(book);
   }
@@ -159,25 +189,17 @@ export function LibraryPage({
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-6 py-3.5 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="mx-auto flex max-w-7xl flex-col gap-2.5 px-4 py-2.5 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+          <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-primary)]">
               <BookOpen className="h-4.5 w-4.5" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <span className="block text-base leading-tight font-semibold tracking-tight">
+              <span className="block font-serif text-lg leading-tight font-semibold tracking-tight">
                 Dogear
               </span>
-              <p
-                className="truncate text-xs leading-tight text-[var(--text-secondary)] lg:max-w-[230px]"
-                title={
-                  amygdalaUser?.name
-                    ? `${amygdalaUser.name} · ${user.email ?? ''}`
-                    : (user.email ?? undefined)
-                }
-              >
-                {amygdalaUser?.name ? `${amygdalaUser.name} · ` : ''}
-                {user.email}
+              <p className="text-[11px] leading-tight text-[var(--text-secondary)]">
+                Personal bookshelf
               </p>
             </div>
           </div>
@@ -186,7 +208,7 @@ export function LibraryPage({
             <button
               type="button"
               onClick={() => onOpenStats(books)}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--accent-soft)]"
+              className="inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--accent-soft)]"
             >
               <Flame className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
               <span>
@@ -206,28 +228,28 @@ export function LibraryPage({
             <button
               type="button"
               onClick={() => setShowUpload(true)}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--accent-primary)] px-3.5 text-xs font-medium text-white transition hover:opacity-95"
+              className="inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--accent-primary)] px-3.5 text-xs font-medium text-white transition hover:opacity-95"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Upload PDF</span>
             </button>
 
             {amygdalaUser && onUpdateProfileName && onDeleteAccount && (
-                <button
-                  type="button"
-                  onClick={() => setShowAccountModal(true)}
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
-                  <span>Account</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setShowAccountModal(true)}
+                className="inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
+                <span>Account</span>
+              </button>
+            )}
 
             <button
               type="button"
               onClick={handleSignOut}
               disabled={signingOut}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              className="inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{signingOut ? 'Signing out...' : 'Sign out'}</span>
@@ -236,11 +258,38 @@ export function LibraryPage({
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-6 py-8">
+      <main className="mx-auto max-w-7xl px-4 py-4 sm:px-6">
+        <div className="mb-3.5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="font-serif text-xl font-medium tracking-tight text-[var(--text-primary)] sm:text-2xl">
+              {firstName ? `${greeting}, ${firstName}` : greeting}
+            </h1>
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{welcomeSubtitle}</p>
+          </div>
+          {books.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+              <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[var(--text-secondary)]">
+                {books.length} {books.length === 1 ? 'book' : 'books'}
+              </span>
+              {completedCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--success-border)] bg-[var(--success-bg)] px-2.5 py-0.5 text-[var(--success-text)]">
+                  <Trophy className="h-3 w-3" aria-hidden="true" />
+                  {completedCount} finished
+                </span>
+              )}
+              {inProgressCount > 0 && (
+                <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[var(--accent-primary)]">
+                  {inProgressCount} reading
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
         {lastEditUndo && (
           <div
             role="status"
-            className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs"
+            className="mb-4 flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2 text-xs"
           >
             <span>
               {lastEditUndo.undone
@@ -294,7 +343,7 @@ export function LibraryPage({
         {error && (
           <div
             role="alert"
-            className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-4 py-3 text-sm text-[var(--danger-text)]"
+            className="mb-4 flex items-center justify-between gap-4 rounded-xl border border-[var(--danger-border)] bg-[var(--danger-bg)] px-4 py-2.5 text-sm text-[var(--danger-text)]"
           >
             <span>{error}</span>
             <button
@@ -309,14 +358,14 @@ export function LibraryPage({
         )}
 
         {loading ? (
-          <div className="flex flex-col items-center justify-center py-24 text-[var(--text-secondary)]">
+          <div className="flex flex-col items-center justify-center py-20 text-[var(--text-secondary)]">
             <Loader2 className="h-7 w-7 animate-spin text-[var(--accent-primary)]" />
             <p className="mt-3 text-sm">Loading your bookshelf...</p>
           </div>
         ) : books.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-16 text-center">
+          <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-14 text-center">
             <BookOpen className="mx-auto h-10 w-10 text-[var(--accent-primary)] opacity-80" />
-            <h1 className="mt-4 text-xl font-semibold">Your bookshelf is empty</h1>
+            <h2 className="mt-4 text-xl font-semibold">Your bookshelf is empty</h2>
             <p className="mx-auto mt-2 max-w-md text-sm text-[var(--text-secondary)]">
               Upload a PDF book to extract its cover, save it privately to your library, and cache
               it on this device.
@@ -331,7 +380,7 @@ export function LibraryPage({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
             {books.map((book) => (
               <BookCard
                 key={book.id}

@@ -200,3 +200,34 @@ body {
   border-bottom: 2px solid rgba(2, 132, 199, 0.8);
   border-radius: 2px;
 }
+
+@keyframes dogear-confetti-drift {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) rotate(0deg) scale(0.8);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(72px) rotate(220deg) scale(1);
+  }
+}
+
+.dogear-confetti-piece {
+  position: absolute;
+  top: 0;
+  width: 7px;
+  height: 11px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: dogear-confetti-drift 2.4s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dogear-confetti-piece {
+    animation: none;
+    opacity: 0.7;
+  }
+}

@@ -232,6 +232,86 @@ export function estimateReadingTimeLeft(params: {
   };
 }
 
+export interface ExtendedReadingMetrics {
+  activeDaysLast30: number;
+  goalHitDaysLast30: number;
+  consistencyPercentLast30: number;
+  totalSecondsLast7: number;
+  totalPagesLast7: number;
+  totalSecondsLast30: number;
+  totalPagesLast30: number;
+  averageMinutesPerActiveDay: number;
+  averagePagesPerHour: number | null;
+  bestDayLast30: {
+    localDate: string;
+    label: string;
+    minutes: number;
+    pagesRead: number;
+  } | null;
+}
+
+export function computeExtendedStats(params: {
+  chartData: DailyHabitDatum[];
+  sessions: ReadingSession[];
+}): ExtendedReadingMetrics {
+  let activeDaysLast30 = 0;
+  let goalHitDaysLast30 = 0;
+  let totalSecondsLast30 = 0;
+  let totalPagesLast30 = 0;
+  let bestDayLast30: ExtendedReadingMetrics['bestDayLast30'] = null;
+
+  for (const day of params.chartData) {
+    totalSecondsLast30 += day.activeSeconds;
+    totalPagesLast30 += day.pagesRead;
+    if (day.activeSeconds > 0 || day.pagesRead > 0) {
+      activeDaysLast30 += 1;
+    }
+    if (day.goalMet) {
+      goalHitDaysLast30 += 1;
+    }
+    if (
+      day.activeSeconds > 0 &&
+      (!bestDayLast30 || day.activeSeconds > bestDayLast30.minutes * 60)
+    ) {
+      bestDayLast30 = {
+        localDate: day.localDate,
+        label: day.label,
+        minutes: Math.round(day.activeSeconds / 60),
+        pagesRead: day.pagesRead,
+      };
+    }
+  }
+
+  const last7 = params.chartData.slice(-7);
+  const totalSecondsLast7 = last7.reduce((sum, d) => sum + d.activeSeconds, 0);
+  const totalPagesLast7 = last7.reduce((sum, d) => sum + d.pagesRead, 0);
+
+  const denominator = Math.max(1, params.chartData.length);
+  const consistencyPercentLast30 = Math.round((goalHitDaysLast30 / denominator) * 100);
+  const averageMinutesPerActiveDay =
+    activeDaysLast30 > 0 ? Math.round(totalSecondsLast30 / 60 / activeDaysLast30) : 0;
+
+  const allSeconds = params.sessions.reduce((sum, s) => sum + s.activeSeconds, 0);
+  const allPages = params.sessions.reduce((sum, s) => sum + s.pagesRead, 0);
+  const averagePagesPerHour =
+    allSeconds >= 60 && allPages >= 2
+      ? Math.round((allPages / (allSeconds / 3600)) * 10) / 10
+      : null;
+
+  return {
+    activeDaysLast30,
+    goalHitDaysLast30,
+    consistencyPercentLast30,
+    totalSecondsLast7,
+    totalPagesLast7,
+    totalSecondsLast30,
+    totalPagesLast30,
+    averageMinutesPerActiveDay,
+    averagePagesPerHour,
+    bestDayLast30,
+  };
+}
+
 export function formatDurationShort(totalSeconds: number): string {
   const safe = Math.max(0, Math.round(totalSeconds));
   if (safe < 60) return '< 1 min';

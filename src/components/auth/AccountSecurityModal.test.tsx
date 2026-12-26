@@ -65,7 +65,11 @@ describe('AccountSecurityModal saved meanings tab', () => {
 
   it('displays synced name and groups saved meanings separated by book', async () => {
     const user = userEvent.setup();
-    vi.spyOn(dictionaryApi, 'fetchAllUserWordDefinitions').mockResolvedValue(DEFINITIONS);
+    vi.spyOn(dictionaryApi, 'fetchAllUserWordDefinitionsWithStatus').mockResolvedValue({
+      items: DEFINITIONS,
+      syncStatus: 'synced',
+      unsyncedCount: 0,
+    });
     const deleteSpy = vi.spyOn(dictionaryApi, 'deleteWordDefinition').mockResolvedValue();
     const onOpenBook = vi.fn();
 
@@ -95,6 +99,7 @@ describe('AccountSecurityModal saved meanings tab', () => {
 
     await user.click(screen.getByRole('tab', { name: /Saved meanings \(2\)/i }));
 
+    expect(screen.getByText('Synced')).toBeInTheDocument();
     expect(screen.getByText('Meditations')).toBeInTheDocument();
     expect(screen.getByText('Walden')).toBeInTheDocument();
     expect(screen.getByText('equanimity')).toBeInTheDocument();
@@ -104,5 +109,47 @@ describe('AccountSecurityModal saved meanings tab', () => {
     expect(deleteSpy).toHaveBeenCalledWith('u1', 'b1', 'd1');
     expect(screen.queryByText('equanimity')).not.toBeInTheDocument();
     expect(screen.getByText('solitude')).toBeInTheDocument();
+  });
+
+  it('shows migration warning and retries sync when word_definitions table is missing', async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi
+      .spyOn(dictionaryApi, 'fetchAllUserWordDefinitionsWithStatus')
+      .mockResolvedValueOnce({
+        items: [DEFINITIONS[0]],
+        syncStatus: 'migration_missing',
+        unsyncedCount: 1,
+        syncError: 'relation "word_definitions" does not exist',
+      })
+      .mockResolvedValueOnce({
+        items: [DEFINITIONS[0]],
+        syncStatus: 'synced',
+        unsyncedCount: 0,
+      });
+
+    render(
+      <AccountSecurityModal
+        amygdalaUser={{
+          id: 'amyg_1',
+          email: 'reader@example.com',
+          name: 'Yaswanth',
+          email_verified: true,
+          mfa_enabled: false,
+        }}
+        userId="u1"
+        books={BOOKS}
+        onClose={vi.fn()}
+        onUpdateName={vi.fn()}
+        onDeleteAccount={vi.fn()}
+      />,
+    );
+
+    const meaningsTab = await screen.findByRole('tab', { name: /Saved meanings \(1\)/i });
+    await user.click(meaningsTab);
+    expect(await screen.findByText(/202612200002_word_definitions\.sql/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Retry sync/i }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Synced')).toBeInTheDocument();
   });
 });

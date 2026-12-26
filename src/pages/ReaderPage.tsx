@@ -55,6 +55,7 @@ import type {
   UserSettings,
   WordDefinition,
 } from '../types/domain';
+import { BookCompletedModal } from '../components/reader/BookCompletedModal';
 import { FlipBookReader, type FlipBookHandle } from '../components/reader/FlipBookReader';
 import { MagnifierLens } from '../components/reader/MagnifierLens';
 import { ReadAloudBar } from '../components/reader/ReadAloudBar';
@@ -128,8 +129,11 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [toolbarHidden, setToolbarHidden] = useState(false);
+  const [showCompletedModal, setShowCompletedModal] = useState(false);
 
   const currentPageRef = useRef(currentPage);
+  const prevPageRef = useRef<number | null>(null);
+  const celebratedBookRef = useRef(false);
   const settingsRef = useRef(settings);
   const zoomRef = useRef(zoom);
   const pageTextsRef = useRef(pageTexts);
@@ -216,6 +220,8 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
           setNotes(annotations.notes);
           setPageTexts(remotePageTexts);
           setSessions(remoteSessions);
+          prevPageRef.current = resumePage;
+          celebratedBookRef.current = false;
           setCurrentPage(resumePage);
           setSettings(remoteSettings);
           setLoadError(null);
@@ -550,6 +556,30 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
     }, 450);
     return () => window.clearTimeout(timer);
   }, [currentPage, loading, pdfDoc, persistProgress]);
+
+  // Trigger a tasteful celebration once when the reader turns onto the final page/spread.
+  useEffect(() => {
+    if (loading || !pdfDoc || totalPages <= 1) return;
+    const isTwoPageDesktop = typeof window !== 'undefined' && window.innerWidth >= 900;
+    const completionThreshold =
+      isTwoPageDesktop && totalPages % 2 === 0 ? totalPages - 1 : totalPages;
+    const prev = prevPageRef.current;
+    prevPageRef.current = currentPage;
+
+    if (
+      prev !== null &&
+      prev < completionThreshold &&
+      currentPage >= completionThreshold &&
+      !celebratedBookRef.current
+    ) {
+      celebratedBookRef.current = true;
+      const timer = window.setTimeout(() => {
+        setShowCompletedModal(true);
+      }, 420);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [currentPage, loading, pdfDoc, totalPages]);
 
   const updateSettings = useCallback(
     async (updater: (prev: UserSettings) => UserSettings) => {
@@ -1455,6 +1485,18 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
         onDeleteNote={handleDeleteNote}
         onExportMarkdown={handleExportMarkdown}
       />
+
+      {showCompletedModal && (
+        <BookCompletedModal
+          title={book.title}
+          author={book.author}
+          totalPages={totalPages}
+          highlightsCount={highlights.length}
+          meaningsCount={wordDefinitions.length}
+          onBackToLibrary={handleBack}
+          onKeepReading={() => setShowCompletedModal(false)}
+        />
+      )}
     </div>
   );
 }
