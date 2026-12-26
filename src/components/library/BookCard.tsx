@@ -39,7 +39,7 @@ export function BookCard({
         type="button"
         onClick={() => onOpen(book)}
         disabled={opening}
-        className="group relative flex aspect-[3/4] max-h-[300px] w-full items-center justify-center overflow-hidden bg-[var(--bg-elevated)] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+        className="group relative flex aspect-[3/4] w-full items-center justify-center overflow-hidden bg-[var(--bg-elevated)] text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
         aria-label={`Open ${book.title}`}
       >
         {book.coverDataUrl ? (
@@ -48,7 +48,7 @@ export function BookCard({
             alt={`Cover of ${book.title}`}
             loading="lazy"
             decoding="async"
-            className="h-full w-full object-cover object-top transition duration-300 group-hover:scale-[1.02]"
+            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.02]"
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center p-5 text-center">
