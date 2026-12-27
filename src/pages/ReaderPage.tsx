@@ -63,7 +63,7 @@ import { ReaderSidebar, type ReaderSidebarTab } from '../components/reader/Reade
 import { ReaderToolbar } from '../components/reader/ReaderToolbar';
 import { SelectionPopover } from '../components/reader/SelectionPopover';
 import { WordDefinitionTooltip } from '../components/reader/WordDefinitionTooltip';
-import { ZoomedSpreadReader } from '../components/reader/ZoomedSpreadReader';
+import { ZoomedSpreadReader, type ZoomedSpreadHandle } from '../components/reader/ZoomedSpreadReader';
 import { useReadAloud } from '../hooks/useReadAloud';
 import { useReadingTracker } from '../hooks/useReadingTracker';
 import { useAnnotationHistory } from '../hooks/useAnnotationHistory';
@@ -82,6 +82,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageContainerRef = useRef<HTMLElement | null>(null);
   const flipBookRef = useRef<FlipBookHandle | null>(null);
+  const zoomedReaderRef = useRef<ZoomedSpreadHandle | null>(null);
   const audioRef = useRef(createPageTurnAudio());
   const hideTimerRef = useRef<number | null>(null);
   const activePdfRef = useRef<PDFDocumentProxy | null>(null);
@@ -1127,16 +1128,14 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
       if (event.key === 'ArrowRight') {
         event.preventDefault();
         if (zoomRef.current > MIN_ZOOM) {
-          const step = window.innerWidth < 900 ? 1 : 2;
-          setCurrentPage((prev) => Math.min(totalPages, prev + step));
+          zoomedReaderRef.current?.flipNext();
         } else {
           flipBookRef.current?.flipNext();
         }
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
         if (zoomRef.current > MIN_ZOOM) {
-          const step = window.innerWidth < 900 ? 1 : 2;
-          setCurrentPage((prev) => Math.max(1, prev - step));
+          zoomedReaderRef.current?.flipPrev();
         } else {
           flipBookRef.current?.flipPrev();
         }
@@ -1371,6 +1370,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
             />
           ) : (
             <ZoomedSpreadReader
+              ref={zoomedReaderRef}
               pdfDoc={pdfDoc}
               totalPages={totalPages}
               currentPage={currentPage}

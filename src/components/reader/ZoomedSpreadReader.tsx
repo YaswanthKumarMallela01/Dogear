@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { ChevronLeft, ChevronRight, Hand } from 'lucide-react';
 import type { ActiveSpeechState } from '../../hooks/useReadAloud';
@@ -8,6 +8,11 @@ import { getVisibleSpreadPages } from '../../lib/zoom';
 import type { Highlight, OcrWordBox, PageText, WordDefinition } from '../../types/domain';
 import { HighlightLayer } from './HighlightLayer';
 import { OcrTextOverlay } from './OcrTextOverlay';
+
+export interface ZoomedSpreadHandle {
+  flipNext: () => void;
+  flipPrev: () => void;
+}
 
 interface ZoomedPageCanvasProps {
   pdfDoc: PDFDocumentProxy;
@@ -126,6 +131,7 @@ function ZoomedPageCanvas({
 }
 
 interface ZoomedSpreadReaderProps {
+  ref?: Ref<ZoomedSpreadHandle>;
   pdfDoc: PDFDocumentProxy;
   totalPages: number;
   currentPage: number;
@@ -141,6 +147,7 @@ interface ZoomedSpreadReaderProps {
 }
 
 export function ZoomedSpreadReader({
+  ref,
   pdfDoc,
   totalPages,
   currentPage,
@@ -159,6 +166,12 @@ export function ZoomedSpreadReader({
     () => typeof window !== 'undefined' && window.innerWidth < 900,
   );
   const [panToolActive, setPanToolActive] = useState(false);
+  const [turnAnim, setTurnAnim] = useState<{
+    direction: 'next' | 'prev';
+    seq: number;
+  } | null>(null);
+  const turnTimerRef = useRef<number | null>(null);
+  const turnSeqRef = useRef(0);
   const dragOriginRef = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(
     null,
   );
@@ -175,24 +188,71 @@ export function ZoomedSpreadReader({
   const basePageWidth = isSinglePage ? 420 : 460;
   const targetWidth = Math.round(basePageWidth * zoom);
   const step = isSinglePage ? 1 : 2;
+  const spreadStart = visiblePages[0];
+  const lastSpreadStartRef = useRef(spreadStart);
 
-  const handlePrev = () => {
+  const triggerTurnAnimation = useCallback((direction: 'next' | 'prev') => {
+    if (turnTimerRef.current !== null) {
+      window.clearTimeout(turnTimerRef.current);
+    }
+    turnSeqRef.current += 1;
+    setTurnAnim({ direction, seq: turnSeqRef.current });
+    turnTimerRef.current = window.setTimeout(() => {
+      setTurnAnim(null);
+      turnTimerRef.current = null;
+    }, 480);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (turnTimerRef.current !== null) {
+        window.clearTimeout(turnTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Animate external page jumps (e.g., TOC, bookmarks, jump-to-page, read-aloud auto-turn).
+  useEffect(() => {
+    const prevStart = lastSpreadStartRef.current;
+    if (prevStart === spreadStart) return;
+    lastSpreadStartRef.current = spreadStart;
+    const direction: 'next' | 'prev' = spreadStart > prevStart ? 'next' : 'prev';
+    const raf = window.requestAnimationFrame(() => {
+      triggerTurnAnimation(direction);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [spreadStart, triggerTurnAnimation]);
+
+  const handlePrev = useCallback(() => {
     const prev = Math.max(1, visiblePages[0] - step);
     if (prev !== currentPage) {
+      lastSpreadStartRef.current = getVisibleSpreadPages(prev, totalPages, isSinglePage)[0];
       onFlipSound();
+      triggerTurnAnimation('prev');
       onPageChange(prev);
       scrollContainerRef.current?.scrollTo({ top: 0, left: 0 });
     }
-  };
+  }, [currentPage, isSinglePage, onFlipSound, onPageChange, step, totalPages, triggerTurnAnimation, visiblePages]);
 
-  const handleNext = () => {
+  const handleNext = useCallback(() => {
     const next = Math.min(totalPages, visiblePages[0] + step);
     if (next !== currentPage) {
+      lastSpreadStartRef.current = getVisibleSpreadPages(next, totalPages, isSinglePage)[0];
       onFlipSound();
+      triggerTurnAnimation('next');
       onPageChange(next);
       scrollContainerRef.current?.scrollTo({ top: 0, left: 0 });
     }
-  };
+  }, [currentPage, isSinglePage, onFlipSound, onPageChange, step, totalPages, triggerTurnAnimation, visiblePages]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      flipNext: handleNext,
+      flipPrev: handlePrev,
+    }),
+    [handleNext, handlePrev],
+  );
 
   return (
     <div className="relative flex h-full w-full flex-1 flex-col overflow-hidden">
@@ -289,13 +349,27 @@ export function ZoomedSpreadReader({
         onMouseLeave={() => {
           dragOriginRef.current = null;
         }}
-        className={`flex-1 overflow-auto p-6 ${panToolActive ? 'cursor-grab active:cursor-grabbing' : ''}`}
+        className={`dogear-zoom-stage flex-1 overflow-auto p-6 ${panToolActive ? 'cursor-grab active:cursor-grabbing' : ''}`}
       >
         <div
-          className={`mx-auto flex w-max items-start gap-2 ${
-            panToolActive ? 'pointer-events-none select-none' : ''
-          }`}
+          className={`relative mx-auto flex w-max items-start gap-2 ${
+            turnAnim
+              ? turnAnim.direction === 'next'
+                ? 'dogear-zoom-spread-next'
+                : 'dogear-zoom-spread-prev'
+              : ''
+          } ${panToolActive ? 'pointer-events-none select-none' : ''}`}
         >
+          {turnAnim && (
+            <div
+              key={`leaf-${turnAnim.seq}`}
+              aria-hidden="true"
+              data-testid="zoomed-turn-leaf"
+              className={`${
+                turnAnim.direction === 'next' ? 'dogear-page-leaf-next' : 'dogear-page-leaf-prev'
+              } ${visiblePages.length === 1 ? 'dogear-page-leaf-single' : ''}`}
+            />
+          )}
           {visiblePages.map((pageNum) => (
             <ZoomedPageCanvas
               key={pageNum}
