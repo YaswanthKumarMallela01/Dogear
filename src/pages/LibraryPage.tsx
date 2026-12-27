@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { BookOpen, Download, Flame, Loader2, LogOut, Plus, RefreshCw, Search, ShieldCheck, Trophy, WifiOff } from 'lucide-react';
+import { BookOpen, Download, Flame, Loader2, LogOut, Plus, RefreshCw, Search, ShieldCheck, SlidersHorizontal, WifiOff } from 'lucide-react';
 import type { AmygdalaUser } from '../lib/amygdalaClient';
 import {
   filterAndSortBooks,
@@ -25,7 +25,7 @@ import {
   writeCachedBooks,
   type BookWithProgress,
 } from '../lib/libraryApi';
-import { flushOfflineQueue, getOfflineQueueCount } from '../lib/offlineQueue';
+import { flushOfflineQueue, getOfflineQueueCount, isLikelyNetworkError } from '../lib/offlineQueue';
 import { getCachedBookIds } from '../lib/pdfCache';
 import { saveBookProgress } from '../lib/progressApi';
 import {
@@ -33,7 +33,7 @@ import {
   subscribeInstallPrompt,
   triggerPwaInstall,
 } from '../lib/pwa';
-import { fetchReadingSessions, recordReadingSessionDelta } from '../lib/sessionsApi';
+import { fetchReadingSessions, readCachedSessions, recordReadingSessionDelta } from '../lib/sessionsApi';
 import { createDefaultUserSettings, fetchUserSettings } from '../lib/settingsApi';
 import { BookCard } from '../components/library/BookCard';
 import { StorageMeter } from '../components/library/StorageMeter';
@@ -84,10 +84,14 @@ export function LibraryPage({
   const [collectionsMap, setCollectionsMap] = useState<Record<string, string[]>>(() =>
     readCollectionsMap(user.id),
   );
-  const [sessions, setSessions] = useState<ReadingSession[]>([]);
+  const [sessions, setSessions] = useState<ReadingSession[]>(() => readCachedSessions(user.id));
   const [settings, setSettings] = useState<UserSettings>(() => createDefaultUserSettings(user.id));
   const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(() => readCachedBooks(user.id).length === 0);
+  const [loading, setLoading] = useState(
+    () =>
+      readCachedBooks(user.id).length === 0 &&
+      !(typeof navigator !== 'undefined' && navigator.onLine === false),
+  );
   const [error, setError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [pendingSyncCount, setPendingSyncCount] = useState(() => getOfflineQueueCount(user.id));
@@ -95,6 +99,7 @@ export function LibraryPage({
   const [browserOffline, setBrowserOffline] = useState(
     () => typeof navigator !== 'undefined' && navigator.onLine === false,
   );
+  const [showFilters, setShowFilters] = useState(false);
 
   const [filterStatus, setFilterStatus] = useState<BookshelfFilterStatus>('all');
   const [activeCollection, setActiveCollection] = useState<string | null>(null);
@@ -126,6 +131,11 @@ export function LibraryPage({
 
   const loadLibrary = useCallback(async () => {
     setError(null);
+    if (isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      setLoading(false);
+      void refreshCachedFlags();
+      return;
+    }
     if (books.length === 0) {
       setLoading(true);
     }
@@ -135,32 +145,49 @@ export function LibraryPage({
       writeCachedBooks(user.id, items);
       void refreshCachedFlags();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to load your library.');
+      if (isLikelyNetworkError(err) && books.length > 0) {
+        setBrowserOffline(true);
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to load your library.');
+      }
     } finally {
       setLoading(false);
     }
-  }, [books.length, refreshCachedFlags, user.id]);
+  }, [books.length, isOffline, refreshCachedFlags, user.id]);
 
   useEffect(() => {
     let active = true;
 
-    // Fetch books first and unblock rendering immediately without waiting on sessions, settings, or IndexedDB.
+    void getCachedBookIds(user.id).then((ids) => {
+      if (active) setCachedIds(ids);
+    });
+
+    // When offline, stay calmly on cached IndexedDB books & cached streak without firing failing requests.
+    if (isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      return () => {
+        active = false;
+      };
+    }
+
+    // Fetch books first and unblock rendering immediately without waiting on sessions, settings, or collections.
     fetchBooksWithProgress(user.id)
       .then((items) => {
         if (!active) return;
         setBooks(items);
         writeCachedBooks(user.id, items);
+        setError(null);
         setLoading(false);
       })
       .catch((err: unknown) => {
         if (!active) return;
-        setError(err instanceof Error ? err.message : 'Unable to load your library.');
+        if (isLikelyNetworkError(err) && readCachedBooks(user.id).length > 0) {
+          setBrowserOffline(true);
+          setError(null);
+        } else {
+          setError(err instanceof Error ? err.message : 'Unable to load your library.');
+        }
         setLoading(false);
       });
-
-    void getCachedBookIds(user.id).then((ids) => {
-      if (active) setCachedIds(ids);
-    });
 
     void fetchReadingSessions(user.id)
       .then((loadedSessions) => {
@@ -185,7 +212,7 @@ export function LibraryPage({
     return () => {
       active = false;
     };
-  }, [onThemeChange, user.id]);
+  }, [isOffline, onThemeChange, user.id]);
 
   // Progressive PWA install listener + automatic offline queue flush on reconnect.
   useEffect(() => {
@@ -219,7 +246,17 @@ export function LibraryPage({
 
     const handleOnline = () => {
       setBrowserOffline(false);
+      setError(null);
       flushPending();
+      void fetchBooksWithProgress(user.id)
+        .then((items) => {
+          setBooks(items);
+          writeCachedBooks(user.id, items);
+        })
+        .catch(() => null);
+      void fetchReadingSessions(user.id)
+        .then((loaded) => setSessions(loaded))
+        .catch(() => null);
     };
     const handleOffline = () => {
       setBrowserOffline(true);
@@ -320,22 +357,24 @@ export function LibraryPage({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap lg:shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 lg:flex-nowrap lg:shrink-0">
             <button
               type="button"
               onClick={() => onOpenStats(books)}
-              className="inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--accent-soft)]"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--accent-soft)] sm:h-8.5 sm:px-3"
             >
               <Flame className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
               <span>
-                {streaks.currentStreak}d streak ·{' '}
+                {streaks.currentStreak}d ·{' '}
                 {settings.dailyGoalUnit === 'minutes'
                   ? `${streaks.todayMinutes}/${settings.dailyGoalTarget}m`
                   : `${streaks.todayPages}/${settings.dailyGoalTarget}p`}
               </span>
             </button>
 
-            <StorageMeter usedBytes={usedBytes} />
+            <div className="hidden sm:block">
+              <StorageMeter usedBytes={usedBytes} />
+            </div>
 
             {onThemeChange && (
               <ThemeToggle theme={theme} onChange={(next) => onThemeChange(next, true)} />
@@ -344,20 +383,22 @@ export function LibraryPage({
             <button
               type="button"
               onClick={() => setShowUpload(true)}
-              className="inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--accent-primary)] px-3.5 text-xs font-medium text-white transition hover:opacity-95"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--accent-primary)] px-3 text-xs font-medium text-white transition hover:opacity-95 sm:h-8.5 sm:px-3.5"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Upload PDF</span>
+              <span>Upload</span>
             </button>
 
             {canInstallPwa && (
               <button
                 type="button"
                 onClick={() => void triggerPwaInstall()}
-                className="inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--accent-primary)] transition hover:bg-[var(--accent-soft)]"
+                aria-label="Install app"
+                title="Install Dogear on this device"
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--accent-primary)] transition hover:bg-[var(--accent-soft)] sm:h-8.5"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Install</span>
+                <span className="hidden sm:inline">Install</span>
               </button>
             )}
 
@@ -365,10 +406,11 @@ export function LibraryPage({
               <button
                 type="button"
                 onClick={() => setShowAccountModal(true)}
-                className="inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                aria-label="Account"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] sm:h-8.5 sm:px-3"
               >
                 <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent-primary)]" aria-hidden="true" />
-                <span>Account</span>
+                <span className="hidden sm:inline">Account</span>
               </button>
             )}
 
@@ -376,55 +418,98 @@ export function LibraryPage({
               type="button"
               onClick={handleSignOut}
               disabled={signingOut}
-              className="inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+              aria-label="Sign out"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50 sm:h-8.5 sm:px-3"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{signingOut ? 'Signing out...' : 'Sign out'}</span>
+              <span className="hidden sm:inline">{signingOut ? 'Signing out...' : 'Sign out'}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-4 sm:px-6">
-        <div className="mb-3.5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h1 className="font-serif text-xl font-medium tracking-tight text-[var(--text-primary)] sm:text-2xl">
-              {firstName ? `${greeting}, ${firstName}` : greeting}
-            </h1>
-            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{welcomeSubtitle}</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
-            {showOfflineBadge && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2.5 py-0.5 text-[var(--warn-text)]">
-                <WifiOff className="h-3 w-3" aria-hidden="true" />
-                Offline · cached books ready
-              </span>
-            )}
-            {!showOfflineBadge && pendingSyncCount > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[var(--text-secondary)]">
-                <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />
-                {pendingSyncCount} syncing
-              </span>
-            )}
-            {books.length > 0 && (
-              <>
-                <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[var(--text-secondary)]">
+      <main className="mx-auto max-w-6xl px-4 py-3.5 sm:px-6">
+        <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <h1 className="font-serif text-xl font-medium tracking-tight text-[var(--text-primary)] sm:text-2xl">
+                {firstName ? `${greeting}, ${firstName}` : greeting}
+              </h1>
+              {books.length > 0 && (
+                <span className="text-[11px] text-[var(--text-secondary)]">
                   {books.length} {books.length === 1 ? 'book' : 'books'}
+                  {completedCount > 0 ? ` · ${completedCount} finished` : ''}
+                  {inProgressCount > 0 ? ` · ${inProgressCount} reading` : ''}
                 </span>
-                {completedCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[var(--success-border)] bg-[var(--success-bg)] px-2.5 py-0.5 text-[var(--success-text)]">
-                    <Trophy className="h-3 w-3" aria-hidden="true" />
-                    {completedCount} finished
-                  </span>
-                )}
-                {inProgressCount > 0 && (
-                  <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[var(--accent-primary)]">
-                    {inProgressCount} reading
-                  </span>
-                )}
-              </>
-            )}
+              )}
+              {showOfflineBadge && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--warn-text)]">
+                  <WifiOff className="h-2.5 w-2.5" aria-hidden="true" />
+                  Offline
+                </span>
+              )}
+              {!showOfflineBadge && pendingSyncCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                  <RefreshCw className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                  {pendingSyncCount} syncing
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">{welcomeSubtitle}</p>
           </div>
+
+          {books.length > 0 && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              <div className="relative flex-1 sm:w-44 sm:flex-none">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-secondary)]"
+                  aria-hidden="true"
+                />
+                <label htmlFor="library-search-input" className="sr-only">
+                  Search books
+                </label>
+                <input
+                  id="library-search-input"
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search..."
+                  className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-8 pr-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                />
+              </div>
+
+              <label htmlFor="library-sort-select" className="sr-only">
+                Sort books
+              </label>
+              <select
+                id="library-sort-select"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as BookshelfSortOption)}
+                className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+              >
+                <option value="last_read">Last read</option>
+                <option value="recent_added">Added</option>
+                <option value="title_asc">A–Z</option>
+                <option value="progress_desc">Progress</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={() => setShowFilters((v) => !v)}
+                aria-expanded={showFilters}
+                aria-label="Toggle shelf filters"
+                title="Filter by status or collection"
+                className={`relative inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition ${
+                  showFilters || filterStatus !== 'all' || Boolean(activeCollection)
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Filter</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {lastEditUndo && (
@@ -522,8 +607,8 @@ export function LibraryPage({
           </div>
         ) : (
           <>
-            <div className="mb-3.5 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter books">
+            {(showFilters || filterStatus !== 'all' || Boolean(activeCollection)) && (
+              <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter books">
                 {(
                   [
                     ['all', 'All'],
@@ -537,7 +622,7 @@ export function LibraryPage({
                     type="button"
                     aria-pressed={filterStatus === value}
                     onClick={() => setFilterStatus(value)}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
                       filterStatus === value
                         ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-white'
                         : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -553,7 +638,7 @@ export function LibraryPage({
                     type="button"
                     aria-pressed={activeCollection === tag}
                     onClick={() => setActiveCollection((prev) => (prev === tag ? null : tag))}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
                       activeCollection === tag
                         ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
                         : 'border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -563,42 +648,7 @@ export function LibraryPage({
                   </button>
                 ))}
               </div>
-
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1 sm:w-52 sm:flex-none">
-                  <Search
-                    className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-secondary)]"
-                    aria-hidden="true"
-                  />
-                  <label htmlFor="library-search-input" className="sr-only">
-                    Search books
-                  </label>
-                  <input
-                    id="library-search-input"
-                    type="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search title, author, shelf..."
-                    className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-8 pr-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
-                  />
-                </div>
-
-                <label htmlFor="library-sort-select" className="sr-only">
-                  Sort books
-                </label>
-                <select
-                  id="library-sort-select"
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as BookshelfSortOption)}
-                  className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
-                >
-                  <option value="last_read">Last read</option>
-                  <option value="recent_added">Recently added</option>
-                  <option value="title_asc">Title A–Z</option>
-                  <option value="progress_desc">Progress</option>
-                </select>
-              </div>
-            </div>
+            )}
 
             {visibleBooks.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-12 text-center">
@@ -627,6 +677,7 @@ export function LibraryPage({
                     book={book}
                     collections={collectionsMap[book.id]}
                     isCached={cachedIds.has(book.id)}
+                    isOffline={showOfflineBadge}
                     opening={false}
                     onOpen={handleOpenBook}
                     onEdit={setEditingBook}

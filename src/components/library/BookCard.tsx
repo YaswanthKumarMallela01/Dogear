@@ -11,6 +11,7 @@ interface BookCardProps {
   book: BookWithProgress;
   collections?: string[];
   isCached: boolean;
+  isOffline?: boolean;
   opening: boolean;
   onOpen: (book: BookWithProgress) => void;
   onEdit: (book: BookWithProgress) => void;
@@ -21,11 +22,13 @@ export function BookCard({
   book,
   collections = [],
   isCached,
+  isOffline = false,
   opening,
   onOpen,
   onEdit,
   onDelete,
 }: BookCardProps) {
+  const unavailableOffline = isOffline && !isCached;
   const currentPage = book.progress?.currentPage ?? null;
   const percent = calculateProgressPercent(currentPage, book.totalPages);
   const completed = isBookCompleted(currentPage, book.totalPages);
@@ -35,7 +38,7 @@ export function BookCard({
     <article
       className={`flex flex-col overflow-hidden rounded-2xl border bg-[var(--bg-surface)] shadow-xs transition hover:shadow-md ${
         completed ? 'border-[var(--success-border)]' : 'border-[var(--border-subtle)]'
-      }`}
+      } ${unavailableOffline ? 'opacity-70' : ''}`}
     >
       <button
         type="button"
@@ -78,6 +81,11 @@ export function BookCard({
           >
             <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
             Cached
+          </span>
+        )}
+        {unavailableOffline && (
+          <span className="absolute inset-x-2 bottom-2 rounded-lg bg-black/70 px-2 py-1 text-center text-[10px] font-medium text-white backdrop-blur-xs">
+            Available when online
           </span>
         )}
       </button>

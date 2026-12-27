@@ -36,6 +36,9 @@ export function registerServiceWorker(): void {
 }
 
 export function isInstallPromptAvailable(): boolean {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    if (window.matchMedia('(display-mode: standalone)').matches) return false;
+  }
   return deferredPrompt !== null;
 }
 

@@ -533,11 +533,66 @@ export function StatsPage({ user, books, theme = 'day', onThemeChange, onBack }:
               </div>
             </section>
 
-            {/* Yearly Reading Goal Ring + 365-Day Reading Heatmap */}
-            <div className="grid gap-4 lg:grid-cols-5">
+            {/* Full-width 52-Week Reading Heatmap (zero scrollbar across desktop & tablet) */}
+            <section
+              aria-label="365-day reading heatmap"
+              className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold">Reading consistency (52 weeks)</h2>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                    Every square represents one day in your local timezone.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 text-[10px] text-[var(--text-secondary)]">
+                  <span>Less</span>
+                  <span className="h-2.5 w-2.5 rounded-xs bg-[var(--bg-elevated)]" />
+                  <span className="h-2.5 w-2.5 rounded-xs bg-amber-200 dark:bg-amber-900/70" />
+                  <span className="h-2.5 w-2.5 rounded-xs bg-amber-400/80 dark:bg-amber-700" />
+                  <span className="h-2.5 w-2.5 rounded-xs bg-[var(--accent-primary)]" />
+                  <span className="h-2.5 w-2.5 rounded-xs bg-emerald-600 dark:bg-emerald-500" />
+                  <span>More</span>
+                </div>
+              </div>
+
+              <div
+                className="mt-4 grid w-full gap-[2px] sm:gap-[3px]"
+                style={{ gridTemplateColumns: `repeat(${heatmapWeeks.length}, minmax(0, 1fr))` }}
+                role="img"
+                aria-label="52 week reading heatmap"
+              >
+                {heatmapWeeks.map((week, wIdx) => (
+                  <div key={wIdx} className="grid gap-[2px] sm:gap-[3px]">
+                    {week.map((cell) => {
+                      const toneClass =
+                        cell.level === 0
+                          ? 'bg-[var(--bg-elevated)]'
+                          : cell.level === 1
+                            ? 'bg-amber-200 dark:bg-amber-900/70'
+                            : cell.level === 2
+                              ? 'bg-amber-400/80 dark:bg-amber-700'
+                              : cell.level === 3
+                                ? 'bg-[var(--accent-primary)]'
+                                : 'bg-emerald-600 dark:bg-emerald-500';
+                      return (
+                        <span
+                          key={cell.localDate}
+                          title={`${cell.localDate}: ${cell.minutes} min, ${cell.pagesRead} pages`}
+                          className={`block aspect-square w-full rounded-[2px] ${toneClass}`}
+                        />
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Yearly Reading Goal Ring + Daily Goal Configuration */}
+            <div className="grid gap-4 lg:grid-cols-2">
               <section
                 aria-label="Yearly reading goal"
-                className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 text-center lg:col-span-2"
+                className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 text-center"
               >
                 <div className="w-full text-left">
                   <h2 className="text-sm font-semibold">{currentYear} Reading Goal</h2>
@@ -619,63 +674,10 @@ export function StatsPage({ user, books, theme = 'day', onThemeChange, onBack }:
                 </form>
               </section>
 
-              <section
-                aria-label="365-day reading heatmap"
-                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 lg:col-span-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold">Reading consistency (52 weeks)</h2>
-                    <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
-                      Every square shows one day in your local timezone.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1 text-[10px] text-[var(--text-secondary)]">
-                    <span>Less</span>
-                    <span className="h-2.5 w-2.5 rounded-xs bg-[var(--bg-elevated)]" />
-                    <span className="h-2.5 w-2.5 rounded-xs bg-amber-200 dark:bg-amber-900/70" />
-                    <span className="h-2.5 w-2.5 rounded-xs bg-amber-400/80 dark:bg-amber-700" />
-                    <span className="h-2.5 w-2.5 rounded-xs bg-[var(--accent-primary)]" />
-                    <span className="h-2.5 w-2.5 rounded-xs bg-emerald-600 dark:bg-emerald-500" />
-                    <span>More</span>
-                  </div>
-                </div>
-
-                <div className="mt-4 overflow-x-auto pb-1">
-                  <div className="inline-flex gap-[3px]" role="img" aria-label="52 week reading heatmap">
-                    {heatmapWeeks.map((week, wIdx) => (
-                      <div key={wIdx} className="flex flex-col gap-[3px]">
-                        {week.map((cell) => {
-                          const toneClass =
-                            cell.level === 0
-                              ? 'bg-[var(--bg-elevated)]'
-                              : cell.level === 1
-                                ? 'bg-amber-200 dark:bg-amber-900/70'
-                                : cell.level === 2
-                                  ? 'bg-amber-400/80 dark:bg-amber-700'
-                                  : cell.level === 3
-                                    ? 'bg-[var(--accent-primary)]'
-                                    : 'bg-emerald-600 dark:bg-emerald-500';
-                          return (
-                            <span
-                              key={cell.localDate}
-                              title={`${cell.localDate}: ${cell.minutes} min, ${cell.pagesRead} pages`}
-                              className={`block h-2.5 w-2.5 rounded-[2px] ${toneClass}`}
-                            />
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </section>
-            </div>
-
-            <div className="grid gap-4 lg:grid-cols-5">
               {/* Daily Goal Configuration */}
               <form
                 onSubmit={(e) => void handleSaveGoal(e)}
-                className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 lg:col-span-2"
+                className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
               >
                 <div>
                   <h2 className="text-sm font-semibold">Daily reading goal</h2>
@@ -720,50 +722,50 @@ export function StatsPage({ user, books, theme = 'day', onThemeChange, onBack }:
                   </button>
                 </div>
               </form>
-
-              {/* Per-book time breakdown */}
-              <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 lg:col-span-3">
-                <h2 className="text-sm font-semibold">Time by book</h2>
-                {perBookTotals.length === 0 ? (
-                  <p className="mt-3 text-xs text-[var(--text-secondary)]">
-                    Reading sessions will appear here once you spend time inside a book.
-                  </p>
-                ) : (
-                  <ul className="mt-3 space-y-3 text-xs">
-                    {perBookTotals.map((row) => (
-                      <li key={row.bookId} className="space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span className="truncate font-medium text-[var(--text-primary)]">
-                              {row.title}
-                            </span>
-                            {row.completed && (
-                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--success-border)] bg-[var(--success-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success-text)]">
-                                <Trophy className="h-2.5 w-2.5" aria-hidden="true" />
-                                Finished
-                              </span>
-                            )}
-                          </div>
-                          <span className="shrink-0 text-[var(--text-secondary)]">
-                            {formatDurationShort(row.seconds)} · {row.pages} pages
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              row.completed
-                                ? 'bg-emerald-600 dark:bg-emerald-400'
-                                : 'bg-[var(--accent-primary)]'
-                            }`}
-                            style={{ width: `${row.percent}%` }}
-                          />
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
             </div>
+
+            {/* Per-book time breakdown (full width, clean & spacious) */}
+            <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+              <h2 className="text-sm font-semibold">Time by book</h2>
+              {perBookTotals.length === 0 ? (
+                <p className="mt-3 text-xs text-[var(--text-secondary)]">
+                  Reading sessions will appear here once you spend time inside a book.
+                </p>
+              ) : (
+                <ul className="mt-3 space-y-3 text-xs">
+                  {perBookTotals.map((row) => (
+                    <li key={row.bookId} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate font-medium text-[var(--text-primary)]">
+                            {row.title}
+                          </span>
+                          {row.completed && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--success-border)] bg-[var(--success-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success-text)]">
+                              <Trophy className="h-2.5 w-2.5" aria-hidden="true" />
+                              Finished
+                            </span>
+                          )}
+                        </div>
+                        <span className="shrink-0 text-[var(--text-secondary)]">
+                          {formatDurationShort(row.seconds)} · {row.pages} pages
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            row.completed
+                              ? 'bg-emerald-600 dark:bg-emerald-400'
+                              : 'bg-[var(--accent-primary)]'
+                          }`}
+                          style={{ width: `${row.percent}%` }}
+                        />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </>
         )}
       </main>
