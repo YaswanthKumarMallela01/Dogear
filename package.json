@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Realistic page-turning PDF book reader and daily reading habit tracker.",
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

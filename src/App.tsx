@@ -1,15 +1,21 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { AuthScreen } from './components/auth/AuthScreen';
-import { LegacyLinkScreen } from './components/auth/LegacyLinkScreen';
 import { SetupGuide } from './components/setup/SetupGuide';
 import { useAuth } from './hooks/useAuth';
 import type { BookWithProgress } from './lib/libraryApi';
 import { createDefaultUserSettings, fetchUserSettings, saveUserSettings } from './lib/settingsApi';
 import { applyTheme, getStoredTheme } from './lib/theme';
-import { LibraryPage } from './pages/LibraryPage';
 import type { ReaderTheme } from './types/domain';
 
+const AuthScreen = lazy(() =>
+  import('./components/auth/AuthScreen').then((mod) => ({ default: mod.AuthScreen })),
+);
+const LegacyLinkScreen = lazy(() =>
+  import('./components/auth/LegacyLinkScreen').then((mod) => ({ default: mod.LegacyLinkScreen })),
+);
+const LibraryPage = lazy(() =>
+  import('./pages/LibraryPage').then((mod) => ({ default: mod.LibraryPage })),
+);
 const ReaderPage = lazy(() =>
   import('./pages/ReaderPage').then((mod) => ({ default: mod.ReaderPage })),
 );
@@ -65,68 +71,72 @@ export function App() {
     );
   }
 
-  if (
-    auth.amygdalaUser &&
-    (auth.bridgeStatus === 'needs_legacy_verification' || auth.bridgeStatus === 'needs_setup')
-  ) {
-    return (
-      <LegacyLinkScreen
-        mode={auth.bridgeStatus}
-        email={auth.bridgeEmail ?? auth.amygdalaUser.email}
-        error={auth.error}
-        bridgeErrorCode={auth.bridgeErrorCode}
-        bridgeMessage={auth.bridgeMessage}
-        theme={theme}
-        onThemeChange={(next) => void handleThemeChange(next, false)}
-        onVerifyLegacyPassword={auth.verifyLegacyPassword}
-        onRetryBridge={auth.retryBridge}
-        onSignOut={async () => {
-          setActiveBook(null);
-          setView('library');
-          await auth.signOut();
-        }}
-      />
-    );
-  }
-
-  if (!auth.amygdalaUser || !auth.user) {
-    return (
-      <AuthScreen
-        key={`${auth.initialResetToken ?? 'no-reset'}:${auth.initialTurnstileToken ? 'ts' : 'no-ts'}:${auth.initialAuthDraft ? `${auth.initialAuthDraft.mode}:${auth.initialAuthDraft.email}` : 'no-draft'}`}
-        error={auth.error}
-        errorCode={auth.errorCode}
-        notice={auth.notice}
-        theme={theme}
-        loginRequiresTurnstile={auth.loginRequiresTurnstile}
-        initialTurnstileToken={auth.initialTurnstileToken}
-        initialAuthDraft={auth.initialAuthDraft}
-        otpChallenge={auth.otpChallenge}
-        oauthMfaChallenge={auth.oauthMfaChallenge}
-        initialResetToken={auth.initialResetToken}
-        onThemeChange={(next) => void handleThemeChange(next, false)}
-        onSignIn={auth.signIn}
-        onSignUp={auth.signUp}
-        onVerifyPopup={auth.verifyWithPopup}
-        onVerifyInTab={auth.verifyInTab}
-        onClearTurnstileToken={auth.clearPendingTurnstileToken}
-        onVerifyOtp={auth.verifyOtpCode}
-        onResendOtp={auth.resendOtpCode}
-        onCancelOtp={auth.cancelOtpChallenge}
-        onVerifyOAuthMfa={auth.verifyOAuthMfa}
-        onCancelOAuthMfa={auth.cancelOAuthMfaChallenge}
-        onOAuth={auth.startOAuth}
-        onRequestPasswordReset={auth.requestPasswordReset}
-        onConfirmPasswordReset={auth.confirmPasswordReset}
-        onClearMessages={auth.clearMessages}
-      />
-    );
-  }
-
   const loadingFallback = (
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]">
       <Loader2 className="h-6 w-6 animate-spin text-[var(--accent-primary)]" />
     </div>
   );
+
+  if (
+    auth.amygdalaUser &&
+    (auth.bridgeStatus === 'needs_legacy_verification' || auth.bridgeStatus === 'needs_setup')
+  ) {
+    return (
+      <Suspense fallback={loadingFallback}>
+        <LegacyLinkScreen
+          mode={auth.bridgeStatus}
+          email={auth.bridgeEmail ?? auth.amygdalaUser.email}
+          error={auth.error}
+          bridgeErrorCode={auth.bridgeErrorCode}
+          bridgeMessage={auth.bridgeMessage}
+          theme={theme}
+          onThemeChange={(next) => void handleThemeChange(next, false)}
+          onVerifyLegacyPassword={auth.verifyLegacyPassword}
+          onRetryBridge={auth.retryBridge}
+          onSignOut={async () => {
+            setActiveBook(null);
+            setView('library');
+            await auth.signOut();
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  if (!auth.amygdalaUser || !auth.user) {
+    return (
+      <Suspense fallback={loadingFallback}>
+        <AuthScreen
+          key={`${auth.initialResetToken ?? 'no-reset'}:${auth.initialTurnstileToken ? 'ts' : 'no-ts'}:${auth.initialAuthDraft ? `${auth.initialAuthDraft.mode}:${auth.initialAuthDraft.email}` : 'no-draft'}`}
+          error={auth.error}
+          errorCode={auth.errorCode}
+          notice={auth.notice}
+          theme={theme}
+          loginRequiresTurnstile={auth.loginRequiresTurnstile}
+          initialTurnstileToken={auth.initialTurnstileToken}
+          initialAuthDraft={auth.initialAuthDraft}
+          otpChallenge={auth.otpChallenge}
+          oauthMfaChallenge={auth.oauthMfaChallenge}
+          initialResetToken={auth.initialResetToken}
+          onThemeChange={(next) => void handleThemeChange(next, false)}
+          onSignIn={auth.signIn}
+          onSignUp={auth.signUp}
+          onVerifyPopup={auth.verifyWithPopup}
+          onVerifyInTab={auth.verifyInTab}
+          onClearTurnstileToken={auth.clearPendingTurnstileToken}
+          onVerifyOtp={auth.verifyOtpCode}
+          onResendOtp={auth.resendOtpCode}
+          onCancelOtp={auth.cancelOtpChallenge}
+          onVerifyOAuthMfa={auth.verifyOAuthMfa}
+          onCancelOAuthMfa={auth.cancelOAuthMfaChallenge}
+          onOAuth={auth.startOAuth}
+          onRequestPasswordReset={auth.requestPasswordReset}
+          onConfirmPasswordReset={auth.confirmPasswordReset}
+          onClearMessages={auth.clearMessages}
+        />
+      </Suspense>
+    );
+  }
 
   if (view === 'reader' && activeBook) {
     return (
@@ -162,27 +172,29 @@ export function App() {
   }
 
   return (
-    <LibraryPage
-      user={auth.user}
-      amygdalaUser={auth.amygdalaUser}
-      theme={theme}
-      onThemeChange={(next, persist = true) => void handleThemeChange(next, persist)}
-      onOpenBook={(book) => {
-        setActiveBook(book);
-        setView('reader');
-      }}
-      onOpenStats={(books) => {
-        setCachedBooks(books);
-        setView('stats');
-      }}
-      onUpdateProfileName={auth.updateProfileName}
-      onDeleteAccount={auth.deleteAccount}
-      onSignOut={async () => {
-        setActiveBook(null);
-        setView('library');
-        await auth.signOut();
-      }}
-    />
+    <Suspense fallback={loadingFallback}>
+      <LibraryPage
+        user={auth.user}
+        amygdalaUser={auth.amygdalaUser}
+        theme={theme}
+        onThemeChange={(next, persist = true) => void handleThemeChange(next, persist)}
+        onOpenBook={(book) => {
+          setActiveBook(book);
+          setView('reader');
+        }}
+        onOpenStats={(books) => {
+          setCachedBooks(books);
+          setView('stats');
+        }}
+        onUpdateProfileName={auth.updateProfileName}
+        onDeleteAccount={auth.deleteAccount}
+        onSignOut={async () => {
+          setActiveBook(null);
+          setView('library');
+          await auth.signOut();
+        }}
+      />
+    </Suspense>
   );
 }
 

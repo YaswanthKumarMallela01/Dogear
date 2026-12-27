@@ -97,6 +97,22 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), tailwindcss(), amygdalaDevProxyPlugin(serverEnv)],
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+              { name: 'vendor-supabase', test: /node_modules[\\/]@supabase[\\/]/ },
+              { name: 'vendor-pdfjs', test: /node_modules[\\/]pdfjs-dist[\\/]/ },
+              { name: 'vendor-ocr', test: /node_modules[\\/]tesseract\.js[\\/]/ },
+              { name: 'vendor-flip', test: /node_modules[\\/]@openpageflip[\\/]/ },
+              { name: 'vendor-icons', test: /node_modules[\\/]lucide-react[\\/]/ },
+            ],
+          },
+        },
+      },
+    },
     test: {
       globals: true,
       environment: 'happy-dom',

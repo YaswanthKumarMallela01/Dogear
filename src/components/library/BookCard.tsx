@@ -9,6 +9,7 @@ import { formatBytes } from '../../lib/storageLimits';
 
 interface BookCardProps {
   book: BookWithProgress;
+  collections?: string[];
   isCached: boolean;
   opening: boolean;
   onOpen: (book: BookWithProgress) => void;
@@ -18,6 +19,7 @@ interface BookCardProps {
 
 export function BookCard({
   book,
+  collections = [],
   isCached,
   opening,
   onOpen,
@@ -87,6 +89,24 @@ export function BookCard({
         <p className="mt-0.5 line-clamp-1 text-[11px] text-[var(--text-secondary)]">
           {book.author || 'Unknown author'}
         </p>
+
+        {collections.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {collections.slice(0, 2).map((tag) => (
+              <span
+                key={tag}
+                className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-primary)]"
+              >
+                {tag}
+              </span>
+            ))}
+            {collections.length > 2 && (
+              <span className="rounded-full bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
+                +{collections.length - 2}
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="mt-3 space-y-1">
           <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
