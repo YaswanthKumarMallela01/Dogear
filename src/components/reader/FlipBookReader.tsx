@@ -1,10 +1,11 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { createBook, type Book as FlipBookInstance } from '@openpageflip/core';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Hand } from 'lucide-react';
 import type { ActiveSpeechState } from '../../hooks/useReadAloud';
 import { isPageInWindow } from '../../lib/pdfEngine';
+import { getVisibleSpreadPages, MIN_ZOOM } from '../../lib/zoom';
 import type { Highlight, PageText, WordDefinition } from '../../types/domain';
 import { ReaderPageSlot } from './ReaderPageSlot';
 
@@ -19,6 +20,7 @@ interface FlipBookReaderProps {
   totalPages: number;
   currentPage: number;
   aspectRatio: number;
+  zoom?: number;
   highlightsByPage?: Map<number, Highlight[]>;
   wordDefinitionsByPage?: Map<number, WordDefinition[]>;
   pageTexts?: Map<number, PageText>;
@@ -34,6 +36,7 @@ export function FlipBookReader({
   totalPages,
   currentPage,
   aspectRatio,
+  zoom = MIN_ZOOM,
   highlightsByPage,
   wordDefinitionsByPage,
   pageTexts,
@@ -42,19 +45,40 @@ export function FlipBookReader({
   onPageChange,
   onFlipSound,
 }: FlipBookReaderProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const bookRef = useRef<FlipBookInstance | null>(null);
   const onPageChangeRef = useRef(onPageChange);
   const onFlipSoundRef = useRef(onFlipSound);
   const lastReportedPageRef = useRef(currentPage);
+  const dragOriginRef = useRef<{
+    x: number;
+    y: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
 
+  const isZoomed = zoom > MIN_ZOOM;
   const [pageRenderWidth, setPageRenderWidth] = useState(480);
+  const [isSingleViewport, setIsSingleViewport] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 900,
+  );
   const [isPortrait, setIsPortrait] = useState(false);
+  const [panToolActive, setPanToolActive] = useState(false);
+  const effectivePanActive = isZoomed && panToolActive;
 
   useEffect(() => {
     onPageChangeRef.current = onPageChange;
     onFlipSoundRef.current = onFlipSound;
   }, [onFlipSound, onPageChange]);
+
+  useEffect(() => {
+    const onResize = () => {
+      setIsSingleViewport(window.innerWidth < 900);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const slotElements = useMemo(() => {
     if (typeof document === 'undefined' || totalPages <= 0) return [];
@@ -65,37 +89,64 @@ export function FlipBookReader({
     });
   }, [totalPages]);
 
+  const handlePrev = useCallback(() => {
+    void bookRef.current?.flipPrev('top');
+    if (isZoomed) {
+      scrollContainerRef.current?.scrollTo({ top: 0 });
+    }
+  }, [isZoomed]);
+
+  const handleNext = useCallback(() => {
+    void bookRef.current?.flipNext('top');
+    if (isZoomed) {
+      scrollContainerRef.current?.scrollTo({ top: 0 });
+    }
+  }, [isZoomed]);
+
   useImperativeHandle(
     ref,
     () => ({
-      flipNext: () => {
-        void bookRef.current?.flipNext('top');
-      },
-      flipPrev: () => {
-        void bookRef.current?.flipPrev('top');
-      },
+      flipNext: handleNext,
+      flipPrev: handlePrev,
     }),
-    [],
+    [handleNext, handlePrev],
   );
 
-  // Attach @openpageflip/core instance to the slot elements.
+  // Attach @openpageflip/core instance at both 100% and zoomed sizes so every zoom level uses the exact same real curling page turn.
   useEffect(() => {
     const container = stageRef.current;
     if (!container || slotElements.length === 0) return;
 
     container.replaceChildren(...slotElements);
 
-    const baseWidth = 480;
     const safeRatio = Math.min(1.2, Math.max(0.55, aspectRatio));
-    const baseHeight = Math.round(baseWidth / safeRatio);
+    const zoomed = zoom > MIN_ZOOM;
+
+    const baseWidth = zoomed ? (isSingleViewport ? 420 : 460) : 480;
+    const pageWidth = zoomed ? Math.round(baseWidth * zoom) : baseWidth;
+    const pageHeight = Math.round(pageWidth / safeRatio);
+
+    if (zoomed) {
+      const spreadWidth = isSingleViewport ? pageWidth : pageWidth * 2;
+      container.style.width = `${spreadWidth}px`;
+      container.style.minWidth = `${spreadWidth}px`;
+      container.style.height = `${pageHeight}px`;
+      container.style.minHeight = `${pageHeight}px`;
+    } else {
+      container.style.width = '';
+      container.style.minWidth = '';
+      container.style.height = '';
+      container.style.minHeight = '';
+    }
 
     const book = createBook(container, {
-      width: baseWidth,
-      height: baseHeight,
-      size: 'stretch',
-      minWidth: 260,
-      maxWidth: 720,
-      layout: 'auto',
+      width: pageWidth,
+      height: pageHeight,
+      size: zoomed ? 'fixed' : 'stretch',
+      autoSize: !zoomed,
+      minWidth: zoomed ? pageWidth : 260,
+      maxWidth: zoomed ? pageWidth : 720,
+      layout: zoomed ? (isSingleViewport ? 'single' : 'spread') : 'auto',
       cover: false,
       startPage: Math.min(Math.max(0, lastReportedPageRef.current - 1), slotElements.length - 1),
       flipDuration: 450,
@@ -111,7 +162,7 @@ export function FlipBookReader({
 
     const unsubInit = book.on('init', (event) => {
       setIsPortrait(event.orientation === 'portrait');
-      setPageRenderWidth(Math.max(320, Math.round(book.rect.pageWidth || baseWidth)));
+      setPageRenderWidth(Math.max(320, Math.round(zoomed ? pageWidth : book.rect.pageWidth || pageWidth)));
     });
 
     const unsubState = book.on('changeState', (event) => {
@@ -128,7 +179,7 @@ export function FlipBookReader({
 
     const unsubOrientation = book.on('changeOrientation', (event) => {
       setIsPortrait(event.orientation === 'portrait');
-      setPageRenderWidth(Math.max(320, Math.round(book.rect.pageWidth || baseWidth)));
+      setPageRenderWidth(Math.max(320, Math.round(zoomed ? pageWidth : book.rect.pageWidth || pageWidth)));
     });
 
     return () => {
@@ -139,9 +190,9 @@ export function FlipBookReader({
       book.destroy();
       bookRef.current = null;
     };
-  }, [aspectRatio, pdfDoc, slotElements]);
+  }, [aspectRatio, isSingleViewport, pdfDoc, slotElements, zoom]);
 
-  // Synchronize external page jumps (e.g. jump-to-page, TOC, bookmarks) into PageFlip.
+  // Synchronize external page jumps (e.g. jump-to-page, TOC, bookmarks) into OpenPageFlip.
   useEffect(() => {
     const book = bookRef.current;
     if (!book) return;
@@ -156,20 +207,63 @@ export function FlipBookReader({
     }
   }, [currentPage, totalPages]);
 
-  const handlePrev = () => {
-    void bookRef.current?.flipPrev('top');
-  };
-
-  const handleNext = () => {
-    void bookRef.current?.flipNext('top');
-  };
+  const effectiveSinglePage = isZoomed ? isSingleViewport : isPortrait;
+  const visiblePages = getVisibleSpreadPages(currentPage, totalPages, effectiveSinglePage);
+  const atStart = visiblePages[0] <= 1;
+  const atEnd = visiblePages[visiblePages.length - 1] >= totalPages;
 
   return (
-    <div className="relative flex h-full w-full flex-1 items-center justify-center px-2 py-3 sm:px-14">
+    <div className="relative flex h-full w-full flex-1 flex-col overflow-hidden">
+      {isZoomed && (
+        <div className="z-20 flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-1.5 text-xs text-[var(--text-secondary)]">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePrev}
+              disabled={atStart}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-primary)] disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Prev
+            </button>
+            <span className="font-medium text-[var(--text-primary)]">
+              {visiblePages.length === 2
+                ? `Pages ${visiblePages[0]}–${visiblePages[1]} of ${totalPages}`
+                : `Page ${visiblePages[0]} of ${totalPages}`}
+            </span>
+            <button
+              type="button"
+              onClick={handleNext}
+              disabled={atEnd}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-primary)] disabled:opacity-40"
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setPanToolActive((p) => !p)}
+            aria-pressed={effectivePanActive}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium transition ${
+              effectivePanActive
+                ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+            }`}
+            title="Toggle drag-to-pan (turn off to select text)"
+          >
+            <Hand className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{effectivePanActive ? 'Pan mode (drag)' : 'Select text (drag)'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Persistent floating arrows remain pinned on-screen across all zoom levels and fullscreen */}
       <button
         type="button"
         onClick={handlePrev}
-        disabled={currentPage <= 1}
+        disabled={atStart}
         aria-label="Previous page"
         title="Previous page (Left arrow)"
         className="absolute left-2 top-1/2 z-30 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 text-[var(--text-primary)] shadow-md backdrop-blur-xs transition hover:bg-[var(--bg-elevated)] disabled:pointer-events-none disabled:opacity-25 sm:left-4 sm:h-11 sm:w-11"
@@ -177,29 +271,75 @@ export function FlipBookReader({
         <ChevronLeft className="h-5 w-5" aria-hidden="true" />
       </button>
 
-      <div className="relative flex w-full max-w-5xl flex-col items-center justify-center">
-        <div
-          ref={stageRef}
-          className="relative mx-auto h-[68vh] min-h-[400px] w-full max-w-[1040px] select-none"
-        />
-
-        <div className="mt-2 text-center text-[11px] text-[var(--text-secondary)] sm:hidden">
-          {isPortrait
-            ? `Page ${currentPage} of ${totalPages}`
-            : `Pages ${currentPage}–${Math.min(totalPages, currentPage + 1)} of ${totalPages}`}
-        </div>
-      </div>
-
       <button
         type="button"
         onClick={handleNext}
-        disabled={currentPage >= totalPages}
+        disabled={atEnd}
         aria-label="Next page"
         title="Next page (Right arrow)"
         className="absolute right-2 top-1/2 z-30 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 text-[var(--text-primary)] shadow-md backdrop-blur-xs transition hover:bg-[var(--bg-elevated)] disabled:pointer-events-none disabled:opacity-25 sm:right-4 sm:h-11 sm:w-11"
       >
         <ChevronRight className="h-5 w-5" aria-hidden="true" />
       </button>
+
+      <div
+        ref={scrollContainerRef}
+        onMouseDown={(e) => {
+          if (!effectivePanActive && e.button !== 1) return;
+          const el = scrollContainerRef.current;
+          if (!el) return;
+          e.preventDefault();
+          dragOriginRef.current = {
+            x: e.clientX,
+            y: e.clientY,
+            scrollLeft: el.scrollLeft,
+            scrollTop: el.scrollTop,
+          };
+        }}
+        onMouseMove={(e) => {
+          const origin = dragOriginRef.current;
+          const el = scrollContainerRef.current;
+          if (!origin || !el) return;
+          el.scrollLeft = origin.scrollLeft - (e.clientX - origin.x);
+          el.scrollTop = origin.scrollTop - (e.clientY - origin.y);
+        }}
+        onMouseUp={() => {
+          dragOriginRef.current = null;
+        }}
+        onMouseLeave={() => {
+          dragOriginRef.current = null;
+        }}
+        className={
+          isZoomed
+            ? `flex-1 overflow-auto p-6 ${effectivePanActive ? 'cursor-grab active:cursor-grabbing' : ''}`
+            : 'relative flex h-full w-full flex-1 items-center justify-center px-2 py-3 sm:px-14'
+        }
+      >
+        <div
+          className={
+            isZoomed
+              ? `mx-auto w-max ${effectivePanActive ? 'pointer-events-none select-none' : ''}`
+              : 'relative flex w-full max-w-5xl flex-col items-center justify-center'
+          }
+        >
+          <div
+            ref={stageRef}
+            className={
+              isZoomed
+                ? 'relative select-none'
+                : 'relative mx-auto h-[68vh] min-h-[400px] w-full max-w-[1040px] select-none'
+            }
+          />
+
+          {!isZoomed && (
+            <div className="mt-2 text-center text-[11px] text-[var(--text-secondary)] sm:hidden">
+              {isPortrait
+                ? `Page ${currentPage} of ${totalPages}`
+                : `Pages ${currentPage}–${Math.min(totalPages, currentPage + 1)} of ${totalPages}`}
+            </div>
+          )}
+        </div>
+      </div>
 
       {slotElements.map((el, index) => {
         const pageNumber = index + 1;

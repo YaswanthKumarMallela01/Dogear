@@ -63,7 +63,6 @@ import { ReaderSidebar, type ReaderSidebarTab } from '../components/reader/Reade
 import { ReaderToolbar } from '../components/reader/ReaderToolbar';
 import { SelectionPopover } from '../components/reader/SelectionPopover';
 import { WordDefinitionTooltip } from '../components/reader/WordDefinitionTooltip';
-import { ZoomedSpreadReader, type ZoomedSpreadHandle } from '../components/reader/ZoomedSpreadReader';
 import { useReadAloud } from '../hooks/useReadAloud';
 import { useReadingTracker } from '../hooks/useReadingTracker';
 import { useAnnotationHistory } from '../hooks/useAnnotationHistory';
@@ -82,7 +81,6 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stageContainerRef = useRef<HTMLElement | null>(null);
   const flipBookRef = useRef<FlipBookHandle | null>(null);
-  const zoomedReaderRef = useRef<ZoomedSpreadHandle | null>(null);
   const audioRef = useRef(createPageTurnAudio());
   const hideTimerRef = useRef<number | null>(null);
   const activePdfRef = useRef<PDFDocumentProxy | null>(null);
@@ -1127,18 +1125,10 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
 
       if (event.key === 'ArrowRight') {
         event.preventDefault();
-        if (zoomRef.current > MIN_ZOOM) {
-          zoomedReaderRef.current?.flipNext();
-        } else {
-          flipBookRef.current?.flipNext();
-        }
+        flipBookRef.current?.flipNext();
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        if (zoomRef.current > MIN_ZOOM) {
-          zoomedReaderRef.current?.flipPrev();
-        } else {
-          flipBookRef.current?.flipPrev();
-        }
+        flipBookRef.current?.flipPrev();
       } else if (event.key === '+' || event.key === '=') {
         event.preventDefault();
         setZoom((prev) => stepZoom(prev, 1));
@@ -1353,38 +1343,21 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
           ref={stageContainerRef}
           className="relative flex flex-1 flex-col items-center justify-center overflow-hidden"
         >
-          {zoom <= MIN_ZOOM ? (
-            <FlipBookReader
-              ref={flipBookRef}
-              pdfDoc={pdfDoc}
-              totalPages={totalPages}
-              currentPage={currentPage}
-              aspectRatio={aspectRatio}
-              highlightsByPage={highlightsByPage}
-              wordDefinitionsByPage={wordDefinitionsByPage}
-              pageTexts={pageTexts}
-              searchQuery={searchQuery}
-              activeSpeech={readAloud.activeSpeech}
-              onPageChange={setCurrentPage}
-              onFlipSound={handlePlaySound}
-            />
-          ) : (
-            <ZoomedSpreadReader
-              ref={zoomedReaderRef}
-              pdfDoc={pdfDoc}
-              totalPages={totalPages}
-              currentPage={currentPage}
-              aspectRatio={aspectRatio}
-              zoom={zoom}
-              highlightsByPage={highlightsByPage}
-              wordDefinitionsByPage={wordDefinitionsByPage}
-              pageTexts={pageTexts}
-              searchQuery={searchQuery}
-              activeSpeech={readAloud.activeSpeech}
-              onPageChange={setCurrentPage}
-              onFlipSound={handlePlaySound}
-            />
-          )}
+          <FlipBookReader
+            ref={flipBookRef}
+            pdfDoc={pdfDoc}
+            totalPages={totalPages}
+            currentPage={currentPage}
+            aspectRatio={aspectRatio}
+            zoom={zoom}
+            highlightsByPage={highlightsByPage}
+            wordDefinitionsByPage={wordDefinitionsByPage}
+            pageTexts={pageTexts}
+            searchQuery={searchQuery}
+            activeSpeech={readAloud.activeSpeech}
+            onPageChange={setCurrentPage}
+            onFlipSound={handlePlaySound}
+          />
 
           <MagnifierLens
             enabled={magnifierEnabled}

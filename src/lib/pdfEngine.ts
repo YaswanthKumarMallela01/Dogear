@@ -84,9 +84,15 @@ export async function renderPdfPageToImageAndText(params: {
   const aspectRatio = baseViewport.height > 0 ? baseViewport.width / baseViewport.height : 0.72;
 
   const safeCssWidth = Math.max(200, params.targetCssWidth);
-  const dpr = Math.min(2.5, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+  const rawDpr = Math.min(2.5, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+  // Keep zoomed bitmaps razor-sharp while capping total width to stay smooth across active spreads.
   const cssScale = safeCssWidth / Math.max(1, baseViewport.width);
-  const pixelViewport = page.getViewport({ scale: cssScale * dpr });
+  const maxPixelWidth = 2600;
+  const pixelScale = Math.min(
+    cssScale * rawDpr,
+    baseViewport.width > 0 ? maxPixelWidth / baseViewport.width : cssScale * rawDpr,
+  );
+  const pixelViewport = page.getViewport({ scale: Math.max(cssScale, pixelScale) });
   const cssViewport = page.getViewport({ scale: cssScale });
 
   const canvas = document.createElement('canvas');
