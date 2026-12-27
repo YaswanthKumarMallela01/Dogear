@@ -45,7 +45,7 @@ export function isPageInWindow(
 export async function openPdfDocument(bytes: ArrayBuffer): Promise<PDFDocumentProxy> {
   ensurePdfWorkerConfigured();
   const copy = new Uint8Array(bytes.slice(0));
-  const task = getDocument({ data: copy });
+  const task = getDocument({ data: copy, isEvalSupported: false, enableXfa: false });
   try {
     return await task.promise;
   } catch (error) {

@@ -78,7 +78,7 @@ export async function inspectPdfBytes(
 
   // Copy before passing to PDF.js so the caller's ArrayBuffer is never detached.
   const copy = new Uint8Array(bytes.slice(0));
-  const loadingTask = getDocument({ data: copy });
+  const loadingTask = getDocument({ data: copy, isEvalSupported: false, enableXfa: false });
   let pdfDoc: Awaited<typeof loadingTask.promise> | null = null;
 
   try {
@@ -151,7 +151,7 @@ export async function verifyPdfReadable(bytes: ArrayBuffer): Promise<number> {
   ensurePdfWorkerConfigured();
 
   const copy = new Uint8Array(bytes.slice(0));
-  const loadingTask = getDocument({ data: copy });
+  const loadingTask = getDocument({ data: copy, isEvalSupported: false, enableXfa: false });
   let pdfDoc: Awaited<typeof loadingTask.promise> | null = null;
 
   try {
