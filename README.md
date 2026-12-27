@@ -101,6 +101,12 @@ npm run build      # Build production bundle into dist/
 
 ---
 
+## Optional: Daily 6:00 AM Meanings Email (Google Apps Script)
+
+A standalone, secret-free template for emailing 4 saved words every morning (`Word — clear meaning — paragraph using the word`) using Gemini `gemini-flash-latest` and Gmail's native `MailApp` lives in [`scripts/google-apps-script/`](scripts/google-apps-script/README.md). No Gemini API key or SMTP password goes into Dogear's frontend or `.env`.
+
+---
+
 ## Sound Attribution
 
 - [`public/sounds/page-turn.ogg`](public/sounds/page-turn.ogg) — *Turning a page* by *planish* (via PDSounds), Public Domain / CC0 equivalent: https://commons.wikimedia.org/wiki/File:Turning_a_page.ogg
