@@ -38,7 +38,7 @@ Optional overrides:
 - `GEMINI_MODEL` — defaults to `gemini-flash-latest` (rolling alias to the latest Gemini Flash release; you can also pin a specific snapshot like `gemini-3.8-flash`).
 - `WORDS_PER_EMAIL` — defaults to `4`.
 
-> **Prerequisite:** Make sure `supabase/migrations/202612200002_word_definitions.sql` has been applied in Supabase SQL Editor and your saved meanings show **Synced** in Dogear (**Account → Saved meanings**).
+> **Prerequisite:** Make sure both `supabase/migrations/202612200002_word_definitions.sql` and `supabase/migrations/202612270001_service_role_digest_grants.sql` have been applied in Supabase SQL Editor (so `service_role` has read-only `SELECT` access to `word_definitions` and `books`), and confirm your saved meanings show **Synced** in Dogear (**Account → Saved meanings**).
 
 ### 4. Test & authorize once
 1. Return to the **Editor** tab (`< >`).
