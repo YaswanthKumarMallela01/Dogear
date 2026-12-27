@@ -69,6 +69,7 @@ describe('AccountSecurityModal saved meanings tab', () => {
       items: DEFINITIONS,
       syncStatus: 'synced',
       unsyncedCount: 0,
+      orphanedItems: [],
     });
     const deleteSpy = vi.spyOn(dictionaryApi, 'deleteWordDefinition').mockResolvedValue();
     const onOpenBook = vi.fn();
@@ -119,12 +120,14 @@ describe('AccountSecurityModal saved meanings tab', () => {
         items: [DEFINITIONS[0]],
         syncStatus: 'migration_missing',
         unsyncedCount: 1,
+        orphanedItems: [],
         syncError: 'relation "word_definitions" does not exist',
       })
       .mockResolvedValueOnce({
         items: [DEFINITIONS[0]],
         syncStatus: 'synced',
         unsyncedCount: 0,
+        orphanedItems: [],
       });
 
     render(
@@ -150,6 +153,60 @@ describe('AccountSecurityModal saved meanings tab', () => {
 
     await user.click(screen.getByRole('button', { name: /Retry sync/i }));
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Synced')).toBeInTheDocument();
+  });
+
+  it('allows one-click cleanup of orphaned local meanings from deleted books', async () => {
+    const user = userEvent.setup();
+    const clearSpy = vi.spyOn(dictionaryApi, 'clearOrphanedWordDefinitionsCache').mockImplementation(() => undefined);
+    const orphan: WordDefinition = {
+      id: 'd-orphan',
+      userId: 'u1',
+      bookId: 'deleted-book-id',
+      pageNumber: 5,
+      word: 'scruples',
+      meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'Moral hesitation.' }] }],
+      rects: [],
+      createdAt: '2026-12-20T00:00:00Z',
+    };
+    vi.spyOn(dictionaryApi, 'fetchAllUserWordDefinitionsWithStatus')
+      .mockResolvedValueOnce({
+        items: [DEFINITIONS[0], orphan],
+        syncStatus: 'offline_or_error',
+        unsyncedCount: 1,
+        orphanedItems: [orphan],
+        syncError: '1 saved meaning belongs to a deleted book.',
+      })
+      .mockResolvedValueOnce({
+        items: [DEFINITIONS[0]],
+        syncStatus: 'synced',
+        unsyncedCount: 0,
+        orphanedItems: [],
+      });
+
+    render(
+      <AccountSecurityModal
+        amygdalaUser={{
+          id: 'amyg_1',
+          email: 'reader@example.com',
+          name: 'Yaswanth',
+          email_verified: true,
+          mfa_enabled: false,
+        }}
+        userId="u1"
+        books={BOOKS}
+        onClose={vi.fn()}
+        onUpdateName={vi.fn()}
+        onDeleteAccount={vi.fn()}
+      />,
+    );
+
+    const meaningsTab = await screen.findByRole('tab', { name: /Saved meanings \(2\)/i });
+    await user.click(meaningsTab);
+    expect(await screen.findByText(/belongs? to a deleted book/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Remove deleted-book words/i }));
+    expect(clearSpy).toHaveBeenCalledWith('u1', [orphan]);
     expect(await screen.findByText('Synced')).toBeInTheDocument();
   });
 });

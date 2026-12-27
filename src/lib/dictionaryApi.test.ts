@@ -238,4 +238,67 @@ describe('dictionaryApi', () => {
     expect(result.unsyncedCount).toBe(1);
     expect(result.syncError).toMatch(/orphan/i);
   });
+
+  it('detects orphaned local-only meanings from deleted books without spamming RLS-failing upserts', async () => {
+    const validBookId = '11111111-1111-4111-8111-111111111111';
+    const deletedBookId = '22222222-2222-4222-8222-222222222222';
+    const upsertSpy = vi.fn((row: Record<string, unknown>) => ({
+      select: () => ({
+        single: async () => ({
+          data: { ...row, created_at: '2026-12-27T10:00:00Z' },
+          error: null,
+        }),
+      }),
+    }));
+
+    vi.spyOn(supabaseModule, 'getSupabaseClient').mockReturnValue({
+      from: (table: string) => {
+        if (table === 'books') {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [{ id: validBookId }], error: null }),
+            }),
+          };
+        }
+        return {
+          select: () => ({
+            eq: () => ({
+              order: async () => ({ data: [], error: null }),
+            }),
+          }),
+          upsert: upsertSpy,
+        };
+      },
+    } as unknown as ReturnType<typeof supabaseModule.getSupabaseClient>);
+
+    const orphaned: WordDefinition = {
+      id: '33333333-3333-4333-8333-333333333333',
+      userId: 'u1',
+      bookId: deletedBookId,
+      pageNumber: 3,
+      word: 'scruples',
+      meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'Hesitation from ethics.' }] }],
+      rects: [],
+      createdAt: '2026-12-20T00:00:00Z',
+    };
+    const valid: WordDefinition = {
+      id: '44444444-4444-4444-8444-444444444444',
+      userId: 'u1',
+      bookId: validBookId,
+      pageNumber: 9,
+      word: 'assortment',
+      meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'A varied group.' }] }],
+      rects: [],
+      createdAt: '2026-12-21T00:00:00Z',
+    };
+
+    window.localStorage.setItem('dogear:word_definitions:u1:deleted', JSON.stringify([orphaned]));
+    window.localStorage.setItem('dogear:word_definitions:u1:valid', JSON.stringify([valid]));
+
+    const result = await fetchAllUserWordDefinitionsWithStatus('u1');
+    expect(upsertSpy).toHaveBeenCalledTimes(1);
+    expect(result.orphanedItems.map((i) => i.word)).toEqual(['scruples']);
+    expect(result.unsyncedCount).toBe(1);
+    expect(result.syncError).toMatch(/deleted book/i);
+  });
 });

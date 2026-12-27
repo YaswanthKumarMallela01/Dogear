@@ -51,9 +51,39 @@ function readLocalCache(userId: string, bookId: string): WordDefinition[] {
 function writeLocalCache(userId: string, bookId: string, items: WordDefinition[]): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
-    window.localStorage.setItem(cacheKey(userId, bookId), JSON.stringify(items));
+    if (items.length === 0) {
+      window.localStorage.removeItem(cacheKey(userId, bookId));
+    } else {
+      window.localStorage.setItem(cacheKey(userId, bookId), JSON.stringify(items));
+    }
   } catch {
     // Ignore storage quota issues cleanly.
+  }
+}
+
+export function clearBookWordDefinitionsCache(userId: string, bookId: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.removeItem(cacheKey(userId, bookId));
+  } catch {
+    // Ignore storage errors cleanly.
+  }
+}
+
+export function clearOrphanedWordDefinitionsCache(
+  userId: string,
+  orphanedDefinitions: Pick<WordDefinition, 'id' | 'bookId'>[],
+): void {
+  if (orphanedDefinitions.length === 0) return;
+  const idsByBook = new Map<string, Set<string>>();
+  for (const def of orphanedDefinitions) {
+    const set = idsByBook.get(def.bookId) ?? new Set<string>();
+    set.add(def.id);
+    idsByBook.set(def.bookId, set);
+  }
+  for (const [bookId, idsToRemove] of idsByBook.entries()) {
+    const remaining = readLocalCache(userId, bookId).filter((item) => !idsToRemove.has(item.id));
+    writeLocalCache(userId, bookId, remaining);
   }
 }
 
@@ -179,6 +209,7 @@ export interface WordDefinitionsSyncResult {
   items: WordDefinition[];
   syncStatus: WordDefinitionsSyncStatus;
   unsyncedCount: number;
+  orphanedItems: WordDefinition[];
   syncError?: string;
 }
 
@@ -384,13 +415,53 @@ export async function fetchAllUserWordDefinitionsWithStatus(
         items: sortDefinitions(local),
         syncStatus: isMissingTableError(error) ? 'migration_missing' : 'offline_or_error',
         unsyncedCount: local.length,
+        orphanedItems: [],
         syncError: error.message,
       };
     }
 
     const mapped = ((data ?? []) as WordDefinitionRow[]).map(mapRow);
     const remoteIds = new Set(mapped.map((item) => item.id));
-    const localOnly = local.filter((item) => !remoteIds.has(item.id));
+    const rawLocalOnly = local.filter((item) => !remoteIds.has(item.id));
+
+    // Separate local-only entries whose parent book was deleted so they don't trigger RLS errors.
+    let liveBookIds: Set<string> | null = null;
+    if (rawLocalOnly.length > 0) {
+      try {
+        const booksTable = supabase.from('books');
+        if (booksTable && typeof booksTable.select === 'function') {
+          const { data: bookRows, error: booksError } = await booksTable
+            .select('id')
+            .eq('user_id', userId);
+          if (
+            !booksError &&
+            Array.isArray(bookRows) &&
+            bookRows.every(
+              (r): r is { id: string } =>
+                typeof r === 'object' &&
+                r !== null &&
+                'id' in r &&
+                typeof (r as { id: unknown }).id === 'string' &&
+                !('word' in r),
+            )
+          ) {
+            liveBookIds = new Set(bookRows.map((r) => r.id));
+          }
+        }
+      } catch {
+        liveBookIds = null;
+      }
+    }
+
+    const orphanedItems: WordDefinition[] = [];
+    const localOnly: WordDefinition[] = [];
+    for (const item of rawLocalOnly) {
+      if (liveBookIds !== null && !liveBookIds.has(item.bookId)) {
+        orphanedItems.push(item);
+      } else {
+        localOnly.push(item);
+      }
+    }
 
     let syncStatus: WordDefinitionsSyncStatus = 'synced';
     let unsyncedCount = 0;
@@ -407,6 +478,12 @@ export async function fetchAllUserWordDefinitionsWithStatus(
       syncError = backfill.syncError;
     } else if (localOnly.length > 0) {
       unsyncedCount = localOnly.length;
+    }
+
+    if (syncStatus === 'synced' && orphanedItems.length > 0) {
+      syncStatus = 'offline_or_error';
+      unsyncedCount = orphanedItems.length;
+      syncError = `${orphanedItems.length} saved meaning${orphanedItems.length === 1 ? '' : 's'} belong${orphanedItems.length === 1 ? 's' : ''} to a deleted book.`;
     }
 
     const byId = new Map<string, WordDefinition>();
@@ -433,6 +510,7 @@ export async function fetchAllUserWordDefinitionsWithStatus(
       items: allItems,
       syncStatus,
       unsyncedCount,
+      orphanedItems,
       ...(syncError ? { syncError } : {}),
     };
   } catch (err: unknown) {
@@ -440,6 +518,7 @@ export async function fetchAllUserWordDefinitionsWithStatus(
       items: sortDefinitions(local),
       syncStatus: 'offline_or_error',
       unsyncedCount: local.length,
+      orphanedItems: [],
       syncError: err instanceof Error ? err.message : 'Unable to reach Supabase.',
     };
   }

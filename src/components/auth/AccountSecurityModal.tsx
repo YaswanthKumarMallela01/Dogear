@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { AmygdalaUser } from '../../lib/amygdalaClient';
 import {
+  clearOrphanedWordDefinitionsCache,
   deleteWordDefinition,
   fetchAllUserWordDefinitionsWithStatus,
   type WordDefinitionsSyncStatus,
@@ -50,6 +51,7 @@ export function AccountSecurityModal({
   const [deletingAccount, setDeletingAccount] = useState(false);
 
   const [savedMeanings, setSavedMeanings] = useState<WordDefinition[]>([]);
+  const [orphanedMeanings, setOrphanedMeanings] = useState<WordDefinition[]>([]);
   const [syncStatus, setSyncStatus] = useState<WordDefinitionsSyncStatus>('synced');
   const [unsyncedCount, setUnsyncedCount] = useState(0);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -70,6 +72,7 @@ export function AccountSecurityModal({
       .then((result) => {
         if (!active) return;
         setSavedMeanings(result.items);
+        setOrphanedMeanings(result.orphanedItems);
         setSyncStatus(result.syncStatus);
         setUnsyncedCount(result.unsyncedCount);
         setSyncError(result.syncError ?? null);
@@ -131,7 +134,17 @@ export function AccountSecurityModal({
   function handleRemoveMeaning(def: WordDefinition) {
     if (!userId) return;
     setSavedMeanings((prev) => prev.filter((item) => item.id !== def.id));
+    setOrphanedMeanings((prev) => prev.filter((item) => item.id !== def.id));
     void deleteWordDefinition(userId, def.bookId, def.id);
+  }
+
+  function handleClearOrphanedMeanings() {
+    if (!userId || orphanedMeanings.length === 0) return;
+    const orphanIds = new Set(orphanedMeanings.map((item) => item.id));
+    clearOrphanedWordDefinitionsCache(userId, orphanedMeanings);
+    setSavedMeanings((prev) => prev.filter((item) => !orphanIds.has(item.id)));
+    setOrphanedMeanings([]);
+    setSyncRetryToken((n) => n + 1);
   }
 
   async function handleSaveName(event: FormEvent<HTMLFormElement>) {
@@ -278,19 +291,33 @@ export function AccountSecurityModal({
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <p className="leading-relaxed">
-                    {unsyncedCount > 0
-                      ? `${unsyncedCount} saved meaning${unsyncedCount === 1 ? '' : 's'} could not sync yet (${syncError ?? 'unable to reach cloud sync'}).`
-                      : `Showing locally saved meanings only (${syncError ?? 'unable to reach cloud sync'}).`}
+                    {orphanedMeanings.length > 0
+                      ? `${orphanedMeanings.length} locally saved meaning${orphanedMeanings.length === 1 ? '' : 's'} belong${orphanedMeanings.length === 1 ? 's' : ''} to a deleted book, so they can't sync to other devices.`
+                      : unsyncedCount > 0
+                        ? `${unsyncedCount} saved meaning${unsyncedCount === 1 ? '' : 's'} could not sync yet (${syncError ?? 'unable to reach cloud sync'}).`
+                        : `Showing locally saved meanings only (${syncError ?? 'unable to reach cloud sync'}).`}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSyncRetryToken((n) => n + 1)}
-                  className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-[var(--warn-border)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--warn-text)] hover:opacity-90"
-                >
-                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                  Retry sync
-                </button>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  {orphanedMeanings.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearOrphanedMeanings}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--danger-text)] hover:opacity-90"
+                    >
+                      <Trash2 className="h-3 w-3" aria-hidden="true" />
+                      Remove deleted-book words
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSyncRetryToken((n) => n + 1)}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--warn-border)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--warn-text)] hover:opacity-90"
+                  >
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                    Retry sync
+                  </button>
+                </div>
               </div>
             )}
 

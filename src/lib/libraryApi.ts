@@ -1,6 +1,7 @@
 import * as tus from 'tus-js-client';
 import type { Book, ReadingProgress } from '../types/domain';
 import { getEnvConfig } from './env';
+import { clearBookWordDefinitionsCache } from './dictionaryApi';
 import { deleteCachedPdf, getCachedPdf, setCachedPdf } from './pdfCache';
 import { verifyPdfReadable } from './pdfMetadata';
 import { validatePdfForUpload } from './storageLimits';
@@ -311,6 +312,7 @@ export async function deleteBookComplete(params: {
   }
 
   await deleteCachedPdf(params.userId, params.book.id);
+  clearBookWordDefinitionsCache(params.userId, params.book.id);
 }
 
 export interface LoadedBookPdf {
