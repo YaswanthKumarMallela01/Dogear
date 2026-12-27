@@ -155,7 +155,7 @@ describe('dictionaryApi', () => {
     const legacyLocal: WordDefinition = {
       id: 'legacy-non-uuid',
       userId: 'u1',
-      bookId: 'book-a',
+      bookId: '11111111-1111-4111-8111-111111111111',
       pageNumber: 7,
       word: 'resilience',
       meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'Capacity to recover.' }] }],
@@ -171,5 +171,71 @@ describe('dictionaryApi', () => {
     expect(result.items).toHaveLength(1);
     expect(result.items[0].word).toBe('resilience');
     expect(result.items[0].id).not.toBe('legacy-non-uuid');
+  });
+
+  it('does not misclassify RLS/policy errors mentioning word_definitions as migration_missing and continues syncing other words', async () => {
+    const validBookId = '11111111-1111-4111-8111-111111111111';
+    const deletedBookId = '22222222-2222-4222-8222-222222222222';
+
+    const upsertSpy = vi.fn((row: Record<string, unknown>) => ({
+      select: () => ({
+        single: async () => {
+          if (row.book_id === deletedBookId) {
+            return {
+              data: null,
+              error: {
+                code: '42501',
+                message: 'new row violates row-level security policy for table "word_definitions"',
+              },
+            };
+          }
+          return {
+            data: { ...row, created_at: '2026-12-27T10:00:00Z' },
+            error: null,
+          };
+        },
+      }),
+    }));
+
+    vi.spyOn(supabaseModule, 'getSupabaseClient').mockReturnValue({
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            order: async () => ({ data: [], error: null }),
+          }),
+        }),
+        upsert: upsertSpy,
+      }),
+    } as unknown as ReturnType<typeof supabaseModule.getSupabaseClient>);
+
+    const orphaned: WordDefinition = {
+      id: '33333333-3333-4333-8333-333333333333',
+      userId: 'u1',
+      bookId: deletedBookId,
+      pageNumber: 3,
+      word: 'orphan',
+      meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'From deleted book.' }] }],
+      rects: [],
+      createdAt: '2026-12-20T00:00:00Z',
+    };
+    const valid: WordDefinition = {
+      id: '44444444-4444-4444-8444-444444444444',
+      userId: 'u1',
+      bookId: validBookId,
+      pageNumber: 9,
+      word: 'assortment',
+      meanings: [{ partOfSpeech: 'noun', definitions: [{ definition: 'A varied group.' }] }],
+      rects: [],
+      createdAt: '2026-12-21T00:00:00Z',
+    };
+
+    window.localStorage.setItem('dogear:word_definitions:u1:deleted', JSON.stringify([orphaned]));
+    window.localStorage.setItem('dogear:word_definitions:u1:valid', JSON.stringify([valid]));
+
+    const result = await fetchAllUserWordDefinitionsWithStatus('u1');
+    expect(upsertSpy).toHaveBeenCalledTimes(2);
+    expect(result.syncStatus).toBe('offline_or_error');
+    expect(result.unsyncedCount).toBe(1);
+    expect(result.syncError).toMatch(/orphan/i);
   });
 });

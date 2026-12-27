@@ -278,7 +278,9 @@ export function AccountSecurityModal({
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <p className="leading-relaxed">
-                    Showing locally saved meanings only ({syncError ?? 'unable to reach cloud sync'}).
+                    {unsyncedCount > 0
+                      ? `${unsyncedCount} saved meaning${unsyncedCount === 1 ? '' : 's'} could not sync yet (${syncError ?? 'unable to reach cloud sync'}).`
+                      : `Showing locally saved meanings only (${syncError ?? 'unable to reach cloud sync'}).`}
                   </p>
                 </div>
                 <button

@@ -59,10 +59,14 @@ function writeLocalCache(userId: string, bookId: string, items: WordDefinition[]
 
 function isMissingTableError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
+  if (error.code === '42P01' || error.code === 'PGRST205') {
+    return true;
+  }
+  const msg = error.message ?? '';
   return (
-    error.code === '42P01' ||
-    error.code === 'PGRST205' ||
-    /word_definitions|schema cache|does not exist/i.test(error.message ?? '')
+    /relation\s+["']?(?:public\.)?word_definitions["']?\s+does not exist/i.test(msg) ||
+    /could not find the table\s+["']?(?:public\.)?word_definitions["']?/i.test(msg) ||
+    /table\s+["']?(?:public\.)?word_definitions["']?\s+in the schema cache/i.test(msg)
   );
 }
 
@@ -223,6 +227,15 @@ async function backfillLocalDefinitions(
 
   for (const item of localOnly) {
     const safeId = UUID_REGEX.test(item.id) ? item.id : generateDefinitionId();
+    const safeWord = String(item.word ?? '').trim();
+    const safePage = Math.max(1, Math.round(Number(item.pageNumber) || 1));
+    if (!safeWord || !UUID_REGEX.test(item.bookId)) {
+      remainingUnsynced += 1;
+      syncStatus = 'offline_or_error';
+      syncError = syncError ?? 'Skipped a locally cached entry with an invalid word or book ID.';
+      continue;
+    }
+
     try {
       const { data, error } = await supabase
         .from('word_definitions')
@@ -231,11 +244,11 @@ async function backfillLocalDefinitions(
             id: safeId,
             user_id: userId,
             book_id: item.bookId,
-            page_number: item.pageNumber,
-            word: item.word,
+            page_number: safePage,
+            word: safeWord,
             phonetic: item.phonetic ?? null,
-            meanings: item.meanings,
-            rects: item.rects,
+            meanings: Array.isArray(item.meanings) ? item.meanings : [],
+            rects: Array.isArray(item.rects) ? item.rects : [],
           },
           { onConflict: 'id' },
         )
@@ -252,9 +265,16 @@ async function backfillLocalDefinitions(
             syncError: error.message,
           };
         }
+        // Keep syncing remaining valid items even if one entry fails (e.g., deleted book FK/RLS).
         remainingUnsynced += 1;
         syncStatus = 'offline_or_error';
-        syncError = error.message;
+        if (error.code === '23503') {
+          syncError = 'One or more locally saved words belong to a deleted book.';
+        } else if (error.code === '42501') {
+          syncError = `Permission or deleted-book policy rejected "${safeWord}" (${error.message}).`;
+        } else {
+          syncError = error.message;
+        }
         continue;
       }
 
