@@ -150,10 +150,12 @@ export function FlipBookReader({
       cover: false,
       startPage: Math.min(Math.max(0, lastReportedPageRef.current - 1), slotElements.length - 1),
       flipDuration: 450,
-      click: 'edges',
-      drag: true,
+      // Disable library's wide ~25–33% edge hover/click/drag zone so reading and selecting stay calm.
+      // Outer 93–100% page strips and floating arrows/keys trigger the exact same real curl animation.
+      click: 'off',
+      drag: false,
       swipe: false,
-      hover: true,
+      hover: false,
       ignoreDragOn: 'a, button, input, textarea, select, .textLayer span, [data-opf-no-flip]',
       pages: slotElements,
     });
@@ -214,51 +216,6 @@ export function FlipBookReader({
 
   return (
     <div className="relative flex h-full w-full flex-1 flex-col overflow-hidden">
-      {isZoomed && (
-        <div className="z-20 flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-1.5 text-xs text-[var(--text-secondary)]">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handlePrev}
-              disabled={atStart}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-primary)] disabled:opacity-40"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              Prev
-            </button>
-            <span className="font-medium text-[var(--text-primary)]">
-              {visiblePages.length === 2
-                ? `Pages ${visiblePages[0]}–${visiblePages[1]} of ${totalPages}`
-                : `Page ${visiblePages[0]} of ${totalPages}`}
-            </span>
-            <button
-              type="button"
-              onClick={handleNext}
-              disabled={atEnd}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[var(--text-primary)] disabled:opacity-40"
-            >
-              Next
-              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setPanToolActive((p) => !p)}
-            aria-pressed={effectivePanActive}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium transition ${
-              effectivePanActive
-                ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
-            }`}
-            title="Toggle drag-to-pan (turn off to select text)"
-          >
-            <Hand className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{effectivePanActive ? 'Pan mode (drag)' : 'Select text (drag)'}</span>
-          </button>
-        </div>
-      )}
-
       {/* Persistent floating arrows remain pinned on-screen across all zoom levels and fullscreen */}
       <button
         type="button"
@@ -281,6 +238,23 @@ export function FlipBookReader({
       >
         <ChevronRight className="h-5 w-5" aria-hidden="true" />
       </button>
+
+      {isZoomed && (
+        <button
+          type="button"
+          onClick={() => setPanToolActive((p) => !p)}
+          aria-pressed={effectivePanActive}
+          className={`fixed bottom-4 right-4 z-30 inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium shadow-md backdrop-blur-xs transition ${
+            effectivePanActive
+              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+          }`}
+          title="Toggle drag-to-pan (turn off to select text)"
+        >
+          <Hand className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{effectivePanActive ? 'Pan mode (drag)' : 'Select text (drag)'}</span>
+        </button>
+      )}
 
       <div
         ref={scrollContainerRef}
@@ -311,15 +285,15 @@ export function FlipBookReader({
         }}
         className={
           isZoomed
-            ? `flex-1 overflow-auto p-6 ${effectivePanActive ? 'cursor-grab active:cursor-grabbing' : ''}`
-            : 'relative flex h-full w-full flex-1 items-center justify-center px-2 py-3 sm:px-14'
+            ? `flex-1 overflow-auto px-4 py-3 ${effectivePanActive ? 'cursor-grab active:cursor-grabbing' : ''}`
+            : 'relative flex h-full w-full flex-1 items-center justify-center overflow-hidden px-2 py-3 sm:px-14'
         }
       >
         <div
           className={
             isZoomed
-              ? `mx-auto w-max ${effectivePanActive ? 'pointer-events-none select-none' : ''}`
-              : 'relative flex w-full max-w-5xl flex-col items-center justify-center'
+              ? `dogear-book-frame relative mx-auto w-max overflow-hidden rounded-sm ${effectivePanActive ? 'pointer-events-none select-none' : ''}`
+              : 'dogear-book-frame relative flex w-full max-w-[1040px] flex-col items-center justify-center overflow-hidden rounded-sm'
           }
         >
           <div
@@ -331,14 +305,40 @@ export function FlipBookReader({
             }
           />
 
-          {!isZoomed && (
-            <div className="mt-2 text-center text-[11px] text-[var(--text-secondary)] sm:hidden">
-              {isPortrait
-                ? `Page ${currentPage} of ${totalPages}`
-                : `Pages ${currentPage}–${Math.min(totalPages, currentPage + 1)} of ${totalPages}`}
-            </div>
+          {/* Thin outer-edge turn zones: active only at 93–100% of a page (0–7% on left page) */}
+          {!effectivePanActive && !atStart && (
+            <button
+              type="button"
+              onClick={handlePrev}
+              aria-label="Turn to previous page"
+              title="Click outer edge to turn back"
+              data-opf-no-flip="true"
+              className={`absolute inset-y-0 left-0 z-20 cursor-pointer bg-transparent transition-colors hover:bg-[var(--text-primary)]/[0.05] focus:outline-none ${
+                visiblePages.length === 2 ? 'w-[3.5%]' : 'w-[7%]'
+              }`}
+            />
+          )}
+          {!effectivePanActive && !atEnd && (
+            <button
+              type="button"
+              onClick={handleNext}
+              aria-label="Turn to next page"
+              title="Click outer edge to turn forward"
+              data-opf-no-flip="true"
+              className={`absolute inset-y-0 right-0 z-20 cursor-pointer bg-transparent transition-colors hover:bg-[var(--text-primary)]/[0.05] focus:outline-none ${
+                visiblePages.length === 2 ? 'w-[3.5%]' : 'w-[7%]'
+              }`}
+            />
           )}
         </div>
+
+        {!isZoomed && (
+          <div className="pointer-events-none absolute bottom-1 inset-x-0 text-center text-[11px] text-[var(--text-secondary)] sm:hidden">
+            {isPortrait
+              ? `Page ${currentPage} of ${totalPages}`
+              : `Pages ${currentPage}–${Math.min(totalPages, currentPage + 1)} of ${totalPages}`}
+          </div>
+        )}
       </div>
 
       {slotElements.map((el, index) => {

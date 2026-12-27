@@ -14,6 +14,9 @@
   --accent-soft: #efe3d8;
   --page-paper: #ffffff;
   --page-filter: none;
+  --page-edge-border: rgb(0 0 0 / 0.08);
+  --page-shadow: 0 10px 28px rgb(31 30 27 / 0.1);
+  --spine-shadow: rgb(0 0 0 / 0.12);
   --danger-bg: #fef2f2;
   --danger-border: #fca5a5;
   --danger-text: #991b1b;
@@ -37,6 +40,9 @@
   --accent-soft: #e4d2b8;
   --page-paper: #f6ecd7;
   --page-filter: sepia(0.24) brightness(0.97) contrast(0.98);
+  --page-edge-border: rgb(59 46 32 / 0.12);
+  --page-shadow: 0 10px 28px rgb(59 46 32 / 0.14);
+  --spine-shadow: rgb(59 46 32 / 0.16);
   --danger-bg: #fcebe8;
   --danger-border: #e5a39b;
   --danger-text: #8c261d;
@@ -50,16 +56,19 @@
 
 [data-theme="night"] {
   color-scheme: dark;
-  --bg-canvas: #141413;
-  --bg-surface: #1d1c1a;
-  --bg-elevated: #272522;
-  --text-primary: #e8e3d9;
-  --text-secondary: #a8a093;
-  --border-subtle: #33302b;
+  --bg-canvas: #121210;
+  --bg-surface: #1b1a18;
+  --bg-elevated: #262420;
+  --text-primary: #ece5d8;
+  --text-secondary: #aaa192;
+  --border-subtle: #36322c;
   --accent-primary: #d18f62;
   --accent-soft: #35271e;
-  --page-paper: #1e1d1b;
-  --page-filter: invert(0.89) hue-rotate(180deg) contrast(0.94);
+  --page-paper: #24221f;
+  --page-filter: invert(0.855) hue-rotate(180deg) sepia(0.12) brightness(0.93) contrast(0.98);
+  --page-edge-border: rgb(255 245 225 / 0.1);
+  --page-shadow: 0 12px 34px rgb(0 0 0 / 0.5);
+  --spine-shadow: rgb(0 0 0 / 0.48);
   --danger-bg: #2f1a1a;
   --danger-border: #7f2f2f;
   --danger-text: #fca5a5;
@@ -89,7 +98,32 @@ body {
 /* OpenPageFlip book paper coloring per active reader theme */
 .opf-book {
   --opf-sheet-color: var(--page-paper);
-  --opf-page-edge: rgb(0 0 0 / 0.18);
+  --opf-page-edge: var(--page-edge-border);
+}
+
+.dogear-book-frame {
+  box-shadow: var(--page-shadow);
+}
+
+.opf-page--left::after,
+.opf-page--right::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.opf-page--left::after {
+  right: 0;
+  background: linear-gradient(to left, var(--spine-shadow), transparent);
+}
+
+.opf-page--right::after {
+  left: 0;
+  background: linear-gradient(to right, var(--spine-shadow), transparent);
 }
 
 .dogear-page-sheet {
@@ -98,7 +132,7 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06);
+  box-shadow: inset 0 0 0 1px var(--page-edge-border);
 }
 
 .dogear-page-artwork {

@@ -68,6 +68,9 @@ describe('FlipBookReader across zoom levels', () => {
       size: 'stretch',
       autoSize: true,
       layout: 'auto',
+      hover: false,
+      click: 'off',
+      drag: false,
     });
     expect(screen.queryByRole('button', { name: /Select text \(drag\)/i })).not.toBeInTheDocument();
 
@@ -91,7 +94,13 @@ describe('FlipBookReader across zoom levels', () => {
       autoSize: false,
       width: 690,
       layout: 'spread',
+      hover: false,
+      click: 'off',
+      drag: false,
     });
+
+    await user.click(screen.getByRole('button', { name: 'Turn to next page' }));
+    expect(flipNextMock).toHaveBeenCalledTimes(1);
 
     const panButton = screen.getByRole('button', { name: /Select text \(drag\)/i });
     await user.click(panButton);
@@ -99,8 +108,9 @@ describe('FlipBookReader across zoom levels', () => {
       'aria-pressed',
       'true',
     );
+    expect(screen.queryByRole('button', { name: 'Turn to next page' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    expect(flipNextMock).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(flipNextMock).toHaveBeenCalledTimes(2);
   });
 });
