@@ -56,6 +56,7 @@ Run the files in `supabase/migrations/` in order inside **Supabase Dashboard →
 5. `supabase/migrations/202612200001_amygdala_user_links.sql` — Server-only `amygdala_user_links` identity bridge preserving existing user libraries cleanly
 6. `supabase/migrations/202612200002_word_definitions.sql` — Optional cloud-synced `word_definitions` table for underlined dictionary meanings (also cached locally in the browser)
 7. `supabase/migrations/202612270001_service_role_digest_grants.sql` — Read-only `SELECT` grants on `word_definitions` and `books` for `service_role` (needed for the optional daily email digest script)
+8. `supabase/migrations/202612270002_collections_and_goals.sql` — Optional collections tags on `books`, yearly book goal on `user_settings`, and SM-2 flashcard review state in `word_review_progress` (all gracefully fall back to `localStorage` if not yet applied)
 
 ### 4. Start locally & verify
 ```bash

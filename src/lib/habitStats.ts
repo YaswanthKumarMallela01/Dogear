@@ -321,3 +321,74 @@ export function formatDurationShort(totalSeconds: number): string {
   const mins = totalMinutes % 60;
   return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
 }
+
+export interface HeatmapDayCell {
+  localDate: string;
+  activeSeconds: number;
+  minutes: number;
+  pagesRead: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
+/**
+ * Builds 364/365 local calendar cells (52–53 weeks) for a GitHub-style reading heatmap.
+ */
+export function buildYearlyHeatmapData(params: {
+  sessions: ReadingSession[];
+  goalUnit: HabitGoalUnit;
+  goalTarget: number;
+  todayDate?: Date;
+}): HeatmapDayCell[] {
+  const todayKey = getLocalDateKey(params.todayDate);
+  const dailyTotals = aggregateDailySessions(params.sessions);
+  const safeTarget = Math.max(1, params.goalTarget);
+  const cells: HeatmapDayCell[] = [];
+
+  for (let offset = -363; offset <= 0; offset += 1) {
+    const key = addDaysToLocalKey(todayKey, offset);
+    const totals = dailyTotals.get(key) ?? { activeSeconds: 0, pagesRead: 0 };
+    const minutes = Math.round(totals.activeSeconds / 60);
+    const metricValue = params.goalUnit === 'minutes' ? totals.activeSeconds / 60 : totals.pagesRead;
+    const ratio = metricValue / safeTarget;
+
+    let level: 0 | 1 | 2 | 3 | 4;
+    if (metricValue <= 0) level = 0;
+    else if (ratio < 0.5) level = 1;
+    else if (ratio < 1) level = 2;
+    else if (ratio < 1.5) level = 3;
+    else level = 4;
+
+    cells.push({
+      localDate: key,
+      activeSeconds: totals.activeSeconds,
+      minutes,
+      pagesRead: totals.pagesRead,
+      level,
+    });
+  }
+
+  return cells;
+}
+
+export function readYearlyBookGoal(userId: string): number {
+  if (typeof window === 'undefined' || !window.localStorage) return 12;
+  try {
+    const raw = window.localStorage.getItem(`dogear:yearly_goal:${userId}`);
+    const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+    return Number.isFinite(parsed) && parsed >= 1 && parsed <= 365 ? parsed : 12;
+  } catch {
+    return 12;
+  }
+}
+
+export function writeYearlyBookGoal(userId: string, goal: number): number {
+  const clamped = Math.min(365, Math.max(1, Math.round(goal)));
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(`dogear:yearly_goal:${userId}`, String(clamped));
+    } catch {
+      // Ignore storage quota issues cleanly.
+    }
+  }
+  return clamped;
+}

@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   BookA,
   BookOpen,
   CheckCircle2,
+  Download,
+  Layers,
   Loader2,
   RefreshCw,
   Shield,
@@ -12,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AmygdalaUser } from '../../lib/amygdalaClient';
+import { exportUserBackupJson } from '../../lib/backupExport';
 import {
   clearOrphanedWordDefinitionsCache,
   deleteWordDefinition,
@@ -19,7 +22,12 @@ import {
   type WordDefinitionsSyncStatus,
 } from '../../lib/dictionaryApi';
 import type { BookWithProgress } from '../../lib/libraryApi';
+import { downloadTextFile, formatVocabularyCsv } from '../../lib/vocabExport';
 import type { WordDefinition } from '../../types/domain';
+
+const FlashcardModal = lazy(() =>
+  import('../vocab/FlashcardModal').then((m) => ({ default: m.FlashcardModal })),
+);
 
 type AccountModalTab = 'account' | 'meanings';
 
@@ -49,6 +57,8 @@ export function AccountSecurityModal({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deletePhrase, setDeletePhrase] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [showFlashcards, setShowFlashcards] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
 
   const [savedMeanings, setSavedMeanings] = useState<WordDefinition[]>([]);
   const [orphanedMeanings, setOrphanedMeanings] = useState<WordDefinition[]>([]);
@@ -322,7 +332,7 @@ export function AccountSecurityModal({
             )}
 
             {savedMeanings.length > 0 && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                 <label htmlFor="profile-meanings-filter" className="sr-only">
                   Filter saved meanings across books
                 </label>
@@ -334,12 +344,33 @@ export function AccountSecurityModal({
                   placeholder="Filter by word, definition, or book title..."
                   className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
                 />
-                {!loadingMeanings && syncStatus === 'synced' && (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--success-bg)] px-2.5 py-1 text-[10px] font-medium text-[var(--success-text)]">
-                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                    Synced
-                  </span>
-                )}
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowFlashcards(true)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-2.5 py-1.5 text-[11px] font-medium text-white hover:opacity-95"
+                  >
+                    <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                    Review cards
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const csv = formatVocabularyCsv({ definitions: savedMeanings, books });
+                      downloadTextFile('dogear-vocabulary.csv', csv, 'text/csv;charset=utf-8');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-primary)] hover:opacity-90"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    CSV / Anki
+                  </button>
+                  {!loadingMeanings && syncStatus === 'synced' && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--success-bg)] px-2.5 py-1 text-[10px] font-medium text-[var(--success-text)]">
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      Synced
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
@@ -514,6 +545,40 @@ export function AccountSecurityModal({
           </div>
         </form>
 
+        {/* Portable data backup */}
+        {userId && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-5">
+            <div>
+              <p className="text-sm font-medium">Portable reading backup</p>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Export books, highlights, notes, bookmarks, meanings, sessions &amp; settings as JSON.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={exportingBackup}
+              onClick={() => {
+                setExportingBackup(true);
+                setError(null);
+                void exportUserBackupJson({ userId, books })
+                  .then((filename) => setNotice(`Downloaded ${filename}.`))
+                  .catch((err: unknown) =>
+                    setError(err instanceof Error ? err.message : 'Backup export failed.'),
+                  )
+                  .finally(() => setExportingBackup(false));
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:opacity-90 disabled:opacity-60"
+            >
+              {exportingBackup ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>Export JSON backup</span>
+            </button>
+          </div>
+        )}
+
         {/* Account deletion */}
         <div className="mt-5">
           {!confirmDeleteOpen ? (
@@ -566,6 +631,17 @@ export function AccountSecurityModal({
         </>
         )}
       </div>
+
+      {showFlashcards && userId && (
+        <Suspense fallback={null}>
+          <FlashcardModal
+            userId={userId}
+            definitions={savedMeanings}
+            books={books}
+            onClose={() => setShowFlashcards(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

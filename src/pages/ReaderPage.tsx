@@ -29,6 +29,7 @@ import {
 } from '../lib/dictionaryApi';
 import { loadBookPdfBytes, type BookWithProgress } from '../lib/libraryApi';
 import { downloadMarkdownFile, formatAnnotationsMarkdown } from '../lib/markdownExport';
+import { downloadQuoteCardPng } from '../lib/quoteCard';
 import {
   getOcrTargetPages,
   recognizePdfPageWithOcr,
@@ -1458,6 +1459,15 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
         onUpdateNote={handleUpdateNote}
         onDeleteNote={handleDeleteNote}
         onExportMarkdown={handleExportMarkdown}
+        onExportQuoteCard={(hl) =>
+          downloadQuoteCardPng({
+            quote: hl.selectedText,
+            bookTitle: book.title,
+            author: book.author,
+            pageNumber: hl.pageNumber,
+            theme: settings.theme,
+          })
+        }
       />
 
       {showCompletedModal && (

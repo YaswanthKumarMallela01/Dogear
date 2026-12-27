@@ -19,9 +19,12 @@ import { fetchAllUserWordDefinitions } from '../lib/dictionaryApi';
 import type { BookWithProgress } from '../lib/libraryApi';
 import {
   buildLast30DaysChartData,
+  buildYearlyHeatmapData,
   computeExtendedStats,
   computeStreaks,
   formatDurationShort,
+  readYearlyBookGoal,
+  writeYearlyBookGoal,
 } from '../lib/habitStats';
 import { fetchReadingSessions } from '../lib/sessionsApi';
 import { createDefaultUserSettings, fetchUserSettings, saveUserSettings } from '../lib/settingsApi';
@@ -46,6 +49,8 @@ export function StatsPage({ user, books, theme = 'day', onThemeChange, onBack }:
 
   const [goalUnit, setGoalUnit] = useState<HabitGoalUnit>('minutes');
   const [goalTarget, setGoalTarget] = useState('20');
+  const [yearlyGoal, setYearlyGoal] = useState(() => readYearlyBookGoal(user.id));
+  const [yearlyGoalDraft, setYearlyGoalDraft] = useState(() => String(readYearlyBookGoal(user.id)));
 
   useEffect(() => {
     let active = true;
@@ -102,6 +107,26 @@ export function StatsPage({ user, books, theme = 'day', onThemeChange, onBack }:
     () => computeExtendedStats({ chartData, sessions }),
     [chartData, sessions],
   );
+
+  const heatmapCells = useMemo(
+    () =>
+      buildYearlyHeatmapData({
+        sessions,
+        goalUnit: settings.dailyGoalUnit,
+        goalTarget: settings.dailyGoalTarget,
+      }),
+    [sessions, settings.dailyGoalTarget, settings.dailyGoalUnit],
+  );
+
+  const heatmapWeeks = useMemo(() => {
+    const weeks: (typeof heatmapCells)[] = [];
+    for (let i = 0; i < heatmapCells.length; i += 7) {
+      weeks.push(heatmapCells.slice(i, i + 7));
+    }
+    return weeks;
+  }, [heatmapCells]);
+
+  const currentYear = new Date().getFullYear();
 
   const chartMax = useMemo(() => {
     const values = chartData.map((d) =>
@@ -507,6 +532,144 @@ export function StatsPage({ user, books, theme = 'day', onThemeChange, onBack }:
                 <span>Today ({chartData[29]?.label})</span>
               </div>
             </section>
+
+            {/* Yearly Reading Goal Ring + 365-Day Reading Heatmap */}
+            <div className="grid gap-4 lg:grid-cols-5">
+              <section
+                aria-label="Yearly reading goal"
+                className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 text-center lg:col-span-2"
+              >
+                <div className="w-full text-left">
+                  <h2 className="text-sm font-semibold">{currentYear} Reading Goal</h2>
+                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                    Finished books across your bookshelf this year.
+                  </p>
+                </div>
+
+                {(() => {
+                  const pct = Math.min(
+                    100,
+                    Math.round((completedBooksCount / Math.max(1, yearlyGoal)) * 100),
+                  );
+                  const r = 44;
+                  const circ = 2 * Math.PI * r;
+                  const offset = circ * (1 - pct / 100);
+                  return (
+                    <div className="relative flex h-28 w-28 items-center justify-center">
+                      <svg className="h-28 w-28 -rotate-90" viewBox="0 0 112 112" aria-hidden="true">
+                        <circle
+                          cx="56"
+                          cy="56"
+                          r={r}
+                          fill="none"
+                          stroke="var(--bg-elevated)"
+                          strokeWidth="10"
+                        />
+                        <circle
+                          cx="56"
+                          cy="56"
+                          r={r}
+                          fill="none"
+                          stroke={pct >= 100 ? '#10b981' : 'var(--accent-primary)'}
+                          strokeWidth="10"
+                          strokeLinecap="round"
+                          strokeDasharray={circ}
+                          strokeDashoffset={offset}
+                        />
+                      </svg>
+                      <div className="absolute inset-0 flex flex-col items-center justify-center">
+                        <span className="text-xl font-semibold">
+                          {completedBooksCount}/{yearlyGoal}
+                        </span>
+                        <span className="text-[10px] text-[var(--text-secondary)]">{pct}%</span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsed = Number.parseInt(yearlyGoalDraft, 10);
+                    if (!Number.isFinite(parsed) || parsed < 1) return;
+                    const saved = writeYearlyBookGoal(user.id, parsed);
+                    setYearlyGoal(saved);
+                    setYearlyGoalDraft(String(saved));
+                  }}
+                  className="flex items-center gap-2 text-xs"
+                >
+                  <label htmlFor="yearly-goal-input" className="text-[var(--text-secondary)]">
+                    Target
+                  </label>
+                  <input
+                    id="yearly-goal-input"
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={yearlyGoalDraft}
+                    onChange={(e) => setYearlyGoalDraft(e.target.value)}
+                    className="w-16 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-center outline-none focus:border-[var(--accent-primary)]"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1 font-medium hover:opacity-90"
+                  >
+                    Save
+                  </button>
+                </form>
+              </section>
+
+              <section
+                aria-label="365-day reading heatmap"
+                className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 lg:col-span-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold">Reading consistency (52 weeks)</h2>
+                    <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                      Every square shows one day in your local timezone.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 text-[10px] text-[var(--text-secondary)]">
+                    <span>Less</span>
+                    <span className="h-2.5 w-2.5 rounded-xs bg-[var(--bg-elevated)]" />
+                    <span className="h-2.5 w-2.5 rounded-xs bg-amber-200 dark:bg-amber-900/70" />
+                    <span className="h-2.5 w-2.5 rounded-xs bg-amber-400/80 dark:bg-amber-700" />
+                    <span className="h-2.5 w-2.5 rounded-xs bg-[var(--accent-primary)]" />
+                    <span className="h-2.5 w-2.5 rounded-xs bg-emerald-600 dark:bg-emerald-500" />
+                    <span>More</span>
+                  </div>
+                </div>
+
+                <div className="mt-4 overflow-x-auto pb-1">
+                  <div className="inline-flex gap-[3px]" role="img" aria-label="52 week reading heatmap">
+                    {heatmapWeeks.map((week, wIdx) => (
+                      <div key={wIdx} className="flex flex-col gap-[3px]">
+                        {week.map((cell) => {
+                          const toneClass =
+                            cell.level === 0
+                              ? 'bg-[var(--bg-elevated)]'
+                              : cell.level === 1
+                                ? 'bg-amber-200 dark:bg-amber-900/70'
+                                : cell.level === 2
+                                  ? 'bg-amber-400/80 dark:bg-amber-700'
+                                  : cell.level === 3
+                                    ? 'bg-[var(--accent-primary)]'
+                                    : 'bg-emerald-600 dark:bg-emerald-500';
+                          return (
+                            <span
+                              key={cell.localDate}
+                              title={`${cell.localDate}: ${cell.minutes} min, ${cell.pagesRead} pages`}
+                              className={`block h-2.5 w-2.5 rounded-[2px] ${toneClass}`}
+                            />
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            </div>
 
             <div className="grid gap-4 lg:grid-cols-5">
               {/* Daily Goal Configuration */}

@@ -4,6 +4,7 @@ import {
   Bookmark as BookmarkIcon,
   Download,
   Highlighter,
+  ImageDown,
   ListTree,
   Pencil,
   Plus,
@@ -49,6 +50,7 @@ interface ReaderSidebarProps {
   onUpdateNote: (noteId: string, content: string) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>;
   onExportMarkdown: () => void;
+  onExportQuoteCard?: (highlight: Highlight) => void;
 }
 
 function OutlineList({
@@ -114,6 +116,7 @@ export function ReaderSidebar({
   onUpdateNote,
   onDeleteNote,
   onExportMarkdown,
+  onExportQuoteCard,
 }: ReaderSidebarProps) {
   const [newPageNote, setNewPageNote] = useState('');
   const [attachingHighlightId, setAttachingHighlightId] = useState<string | null>(null);
@@ -373,6 +376,17 @@ export function ReaderSidebar({
                               }`}
                             />
                           ))}
+                          {onExportQuoteCard && (
+                            <button
+                              type="button"
+                              onClick={() => onExportQuoteCard(hl)}
+                              aria-label="Download quote card PNG"
+                              title="Save shareable quote card image"
+                              className="ml-1 rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--accent-primary)]"
+                            >
+                              <ImageDown className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -380,7 +394,7 @@ export function ReaderSidebar({
                               setAttachText('');
                             }}
                             aria-label="Attach note to highlight"
-                            className="ml-1 rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
+                            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
                           >
                             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
