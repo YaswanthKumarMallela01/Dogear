@@ -104,7 +104,7 @@ npm run build      # Build production bundle into dist/
 
 ## Optional: Daily 6:00 AM Meanings Email (Google Apps Script)
 
-A standalone, secret-free template for emailing 4 saved words every morning (`Word — clear meaning — paragraph using the word`) using Gemini `gemini-flash-latest` and Gmail's native `MailApp` lives in [`scripts/google-apps-script/`](scripts/google-apps-script/README.md). No Gemini API key or SMTP password goes into Dogear's frontend or `.env`.
+A standalone, secret-free template for emailing 4 saved words every morning (`Good morning` greeting + `Word — simple English meaning — paragraph using the word`) using Gemini's fast Flash fallback chain (`gemini-3.5-flash-lite` primary) and Gmail's native `MailApp` lives in [`scripts/google-apps-script/`](scripts/google-apps-script/README.md). No Gemini API key or SMTP password goes into Dogear's frontend or `.env`.
 
 ---
 
