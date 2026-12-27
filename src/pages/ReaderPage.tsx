@@ -1350,6 +1350,7 @@ export function ReaderPage({ user, book, onThemeSync, onBack }: ReaderPageProps)
             currentPage={currentPage}
             aspectRatio={aspectRatio}
             zoom={zoom}
+            isFullscreen={isFullscreen}
             highlightsByPage={highlightsByPage}
             wordDefinitionsByPage={wordDefinitionsByPage}
             pageTexts={pageTexts}

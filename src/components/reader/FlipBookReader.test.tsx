@@ -101,14 +101,7 @@ describe('FlipBookReader across zoom levels', () => {
 
     await user.click(screen.getByRole('button', { name: 'Turn to next page' }));
     expect(flipNextMock).toHaveBeenCalledTimes(1);
-
-    const panButton = screen.getByRole('button', { name: /Select text \(drag\)/i });
-    await user.click(panButton);
-    expect(screen.getByRole('button', { name: /Pan mode \(drag\)/i })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(screen.queryByRole('button', { name: 'Turn to next page' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Select text \(drag\)/i })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Next page' }));
     expect(flipNextMock).toHaveBeenCalledTimes(2);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 import { createPortal } from 'react-dom';
 import { createBook, type Book as FlipBookInstance } from '@openpageflip/core';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { ChevronLeft, ChevronRight, Hand } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { ActiveSpeechState } from '../../hooks/useReadAloud';
 import { isPageInWindow } from '../../lib/pdfEngine';
 import { getVisibleSpreadPages, MIN_ZOOM } from '../../lib/zoom';
@@ -21,6 +21,7 @@ interface FlipBookReaderProps {
   currentPage: number;
   aspectRatio: number;
   zoom?: number;
+  isFullscreen?: boolean;
   highlightsByPage?: Map<number, Highlight[]>;
   wordDefinitionsByPage?: Map<number, WordDefinition[]>;
   pageTexts?: Map<number, PageText>;
@@ -37,6 +38,7 @@ export function FlipBookReader({
   currentPage,
   aspectRatio,
   zoom = MIN_ZOOM,
+  isFullscreen = false,
   highlightsByPage,
   wordDefinitionsByPage,
   pageTexts,
@@ -51,12 +53,6 @@ export function FlipBookReader({
   const onPageChangeRef = useRef(onPageChange);
   const onFlipSoundRef = useRef(onFlipSound);
   const lastReportedPageRef = useRef(currentPage);
-  const dragOriginRef = useRef<{
-    x: number;
-    y: number;
-    scrollLeft: number;
-    scrollTop: number;
-  } | null>(null);
 
   const isZoomed = zoom > MIN_ZOOM;
   const [pageRenderWidth, setPageRenderWidth] = useState(480);
@@ -64,8 +60,6 @@ export function FlipBookReader({
     () => typeof window !== 'undefined' && window.innerWidth < 900,
   );
   const [isPortrait, setIsPortrait] = useState(false);
-  const [panToolActive, setPanToolActive] = useState(false);
-  const effectivePanActive = isZoomed && panToolActive;
 
   useEffect(() => {
     onPageChangeRef.current = onPageChange;
@@ -239,60 +233,18 @@ export function FlipBookReader({
         <ChevronRight className="h-5 w-5" aria-hidden="true" />
       </button>
 
-      {isZoomed && (
-        <button
-          type="button"
-          onClick={() => setPanToolActive((p) => !p)}
-          aria-pressed={effectivePanActive}
-          className={`fixed bottom-4 right-4 z-30 inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium shadow-md backdrop-blur-xs transition ${
-            effectivePanActive
-              ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-          }`}
-          title="Toggle drag-to-pan (turn off to select text)"
-        >
-          <Hand className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{effectivePanActive ? 'Pan mode (drag)' : 'Select text (drag)'}</span>
-        </button>
-      )}
-
       <div
         ref={scrollContainerRef}
-        onMouseDown={(e) => {
-          if (!effectivePanActive && e.button !== 1) return;
-          const el = scrollContainerRef.current;
-          if (!el) return;
-          e.preventDefault();
-          dragOriginRef.current = {
-            x: e.clientX,
-            y: e.clientY,
-            scrollLeft: el.scrollLeft,
-            scrollTop: el.scrollTop,
-          };
-        }}
-        onMouseMove={(e) => {
-          const origin = dragOriginRef.current;
-          const el = scrollContainerRef.current;
-          if (!origin || !el) return;
-          el.scrollLeft = origin.scrollLeft - (e.clientX - origin.x);
-          el.scrollTop = origin.scrollTop - (e.clientY - origin.y);
-        }}
-        onMouseUp={() => {
-          dragOriginRef.current = null;
-        }}
-        onMouseLeave={() => {
-          dragOriginRef.current = null;
-        }}
         className={
           isZoomed
-            ? `flex-1 overflow-auto px-4 py-3 ${effectivePanActive ? 'cursor-grab active:cursor-grabbing' : ''}`
-            : 'relative flex h-full w-full flex-1 items-center justify-center overflow-hidden px-2 py-3 sm:px-14'
+            ? `flex flex-1 flex-col overflow-auto px-4 ${isFullscreen ? 'pt-14 pb-6' : 'py-4'}`
+            : `relative flex h-full w-full flex-1 items-center justify-center overflow-hidden px-2 sm:px-14 ${isFullscreen ? 'pt-14 pb-4' : 'py-3'}`
         }
       >
         <div
           className={
             isZoomed
-              ? `dogear-book-frame relative mx-auto w-max overflow-hidden rounded-sm ${effectivePanActive ? 'pointer-events-none select-none' : ''}`
+              ? 'dogear-book-frame relative m-auto w-max shrink-0 overflow-hidden rounded-sm'
               : 'dogear-book-frame relative flex w-full max-w-[1040px] flex-col items-center justify-center overflow-hidden rounded-sm'
           }
         >
@@ -306,7 +258,7 @@ export function FlipBookReader({
           />
 
           {/* Thin outer-edge turn zones: active only at 93–100% of a page (0–7% on left page) */}
-          {!effectivePanActive && !atStart && (
+          {!atStart && (
             <button
               type="button"
               onClick={handlePrev}
@@ -318,7 +270,7 @@ export function FlipBookReader({
               }`}
             />
           )}
-          {!effectivePanActive && !atEnd && (
+          {!atEnd && (
             <button
               type="button"
               onClick={handleNext}
