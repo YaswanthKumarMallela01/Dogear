@@ -3,19 +3,29 @@ import { Loader2 } from 'lucide-react';
 import { SetupGuide } from './components/setup/SetupGuide';
 import { useAuth } from './hooks/useAuth';
 import type { BookWithProgress } from './lib/libraryApi';
+import { readOfflineProfile } from './lib/offlineProfile';
 import { createDefaultUserSettings, fetchUserSettings, saveUserSettings } from './lib/settingsApi';
 import { applyTheme, getStoredTheme } from './lib/theme';
 import type { ReaderTheme } from './types/domain';
 
-const AuthScreen = lazy(() =>
-  import('./components/auth/AuthScreen').then((mod) => ({ default: mod.AuthScreen })),
-);
+const loadAuthScreen = () =>
+  import('./components/auth/AuthScreen').then((mod) => ({ default: mod.AuthScreen }));
+const loadLibraryPage = () =>
+  import('./pages/LibraryPage').then((mod) => ({ default: mod.LibraryPage }));
+
+if (typeof window !== 'undefined') {
+  if (readOfflineProfile()) {
+    void loadLibraryPage();
+  } else {
+    void loadAuthScreen();
+  }
+}
+
+const AuthScreen = lazy(loadAuthScreen);
 const LegacyLinkScreen = lazy(() =>
   import('./components/auth/LegacyLinkScreen').then((mod) => ({ default: mod.LegacyLinkScreen })),
 );
-const LibraryPage = lazy(() =>
-  import('./pages/LibraryPage').then((mod) => ({ default: mod.LibraryPage })),
-);
+const LibraryPage = lazy(loadLibraryPage);
 const ReaderPage = lazy(() =>
   import('./pages/ReaderPage').then((mod) => ({ default: mod.ReaderPage })),
 );
@@ -177,6 +187,7 @@ export function App() {
         user={auth.user}
         amygdalaUser={auth.amygdalaUser}
         isOffline={auth.isOfflineSession}
+        verifyingSession={auth.verifyingSession}
         theme={theme}
         onThemeChange={(next, persist = true) => void handleThemeChange(next, persist)}
         onOpenBook={(book) => {

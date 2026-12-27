@@ -106,13 +106,21 @@ function mapProgressRow(row: ReadingProgressRow): ReadingProgress {
   };
 }
 
+const BOOK_METADATA_COLUMNS =
+  'id, user_id, title, author, storage_path, file_size_bytes, total_pages, created_at, updated_at';
+
 export async function fetchBooksWithProgress(userId: string): Promise<BookWithProgress[]> {
   const supabase = getSupabaseClient();
+  const cachedCovers = new Map<string, string | null>();
+  for (const cached of readCachedBooks(userId)) {
+    cachedCovers.set(cached.id, cached.coverDataUrl ?? null);
+  }
+  const reuseCachedCovers = cachedCovers.size > 0;
 
   const [booksResult, progressResult] = await Promise.all([
     supabase
       .from('books')
-      .select('*')
+      .select(reuseCachedCovers ? BOOK_METADATA_COLUMNS : '*')
       .eq('user_id', userId)
       .order('updated_at', { ascending: false }),
     supabase.from('reading_progress').select('*').eq('user_id', userId),
@@ -125,13 +133,31 @@ export async function fetchBooksWithProgress(userId: string): Promise<BookWithPr
     throw new Error(`Failed to load reading progress: ${progressResult.error.message}`);
   }
 
+  const rows = (booksResult.data ?? []) as unknown as BookRow[];
+  if (reuseCachedCovers) {
+    const missingCoverIds = rows.filter((row) => !cachedCovers.has(row.id)).map((row) => row.id);
+    if (missingCoverIds.length > 0) {
+      const { data: coverRows } = await supabase
+        .from('books')
+        .select('id, cover_data_url')
+        .eq('user_id', userId)
+        .in('id', missingCoverIds);
+      for (const coverRow of (coverRows ?? []) as { id: string; cover_data_url: string | null }[]) {
+        cachedCovers.set(coverRow.id, coverRow.cover_data_url);
+      }
+    }
+  }
+
   const progressByBookId = new Map<string, ReadingProgress>();
   for (const row of (progressResult.data ?? []) as ReadingProgressRow[]) {
     progressByBookId.set(row.book_id, mapProgressRow(row));
   }
 
-  return ((booksResult.data ?? []) as BookRow[]).map((row) => {
-    const book = mapBookRow(row);
+  return rows.map((row) => {
+    const book = mapBookRow({
+      ...row,
+      cover_data_url: reuseCachedCovers ? (cachedCovers.get(row.id) ?? null) : row.cover_data_url,
+    });
     return {
       ...book,
       progress: progressByBookId.get(book.id) ?? null,

@@ -301,7 +301,14 @@ async function singleFlightRefresh(options?: {
           : {}),
       };
     } catch {
-      return { token: null };
+      return {
+        token: null,
+        error: {
+          status: 0,
+          message: 'Network unreachable.',
+          code: 'NETWORK_ERROR',
+        },
+      };
     } finally {
       inFlightRefresh = null;
     }
@@ -589,14 +596,16 @@ export async function verifyOAuthMfaChallenge(params: {
 export async function restoreAmygdalaSession(options?: {
   includeBridge?: boolean;
   currentSupabaseUserId?: string | null;
+  rethrowNetworkError?: boolean;
 }): Promise<AuthSessionResult | null> {
   // Always share the global in-flight refresh promise to avoid atomic reuse revocation.
   const result = await singleFlightRefresh(options);
   if (!result.token) {
     const code = result.error?.code;
+    const status = result.error?.status;
     if (code === AMYGDALA_ERROR_CODES.USER_BLOCKED) {
       throw new AmygdalaHttpError(
-        result.error?.status ?? 403,
+        status ?? 403,
         result.error?.message ?? 'This user has been blocked by Amygdala.',
         code,
       );
@@ -606,6 +615,13 @@ export async function restoreAmygdalaSession(options?: {
         401,
         result.error?.message ?? DEFAULT_SESSION_REVOKED_MESSAGE,
         code,
+      );
+    }
+    if (options?.rethrowNetworkError && (code === 'NETWORK_ERROR' || status === 503)) {
+      throw new AmygdalaHttpError(
+        status ?? 503,
+        result.error?.message ?? 'Authentication service is temporarily unreachable.',
+        code ?? 'NETWORK_ERROR',
       );
     }
     return null;

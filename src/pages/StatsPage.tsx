@@ -547,11 +547,26 @@ export function StatsPage({ user, books, theme = 'day', onThemeChange, onBack }:
                 </div>
                 <div className="flex items-center gap-1 text-[10px] text-[var(--text-secondary)]">
                   <span>Less</span>
-                  <span className="h-2.5 w-2.5 rounded-xs bg-[var(--bg-elevated)]" />
-                  <span className="h-2.5 w-2.5 rounded-xs bg-amber-200 dark:bg-amber-900/70" />
-                  <span className="h-2.5 w-2.5 rounded-xs bg-amber-400/80 dark:bg-amber-700" />
-                  <span className="h-2.5 w-2.5 rounded-xs bg-[var(--accent-primary)]" />
-                  <span className="h-2.5 w-2.5 rounded-xs bg-emerald-600 dark:bg-emerald-500" />
+                  <span
+                    title="No reading"
+                    className="h-2.5 w-2.5 rounded-[2px] border border-[var(--border-subtle)]/80 bg-transparent"
+                  />
+                  <span
+                    title="Under 50% of daily goal"
+                    className="h-2.5 w-2.5 rounded-[2px] bg-[var(--heatmap-1)]"
+                  />
+                  <span
+                    title="50–99% of daily goal"
+                    className="h-2.5 w-2.5 rounded-[2px] bg-[var(--heatmap-2)]"
+                  />
+                  <span
+                    title="Goal met (100–149%)"
+                    className="h-2.5 w-2.5 rounded-[2px] bg-[var(--heatmap-3)]"
+                  />
+                  <span
+                    title="150%+ of daily goal"
+                    className="h-2.5 w-2.5 rounded-[2px] bg-[var(--heatmap-4)]"
+                  />
                   <span>More</span>
                 </div>
               </div>
@@ -567,18 +582,22 @@ export function StatsPage({ user, books, theme = 'day', onThemeChange, onBack }:
                     {week.map((cell) => {
                       const toneClass =
                         cell.level === 0
-                          ? 'bg-[var(--bg-elevated)]'
+                          ? 'border border-[var(--border-subtle)]/80 bg-transparent'
                           : cell.level === 1
-                            ? 'bg-amber-200 dark:bg-amber-900/70'
+                            ? 'bg-[var(--heatmap-1)]'
                             : cell.level === 2
-                              ? 'bg-amber-400/80 dark:bg-amber-700'
+                              ? 'bg-[var(--heatmap-2)]'
                               : cell.level === 3
-                                ? 'bg-[var(--accent-primary)]'
-                                : 'bg-emerald-600 dark:bg-emerald-500';
+                                ? 'bg-[var(--heatmap-3)]'
+                                : 'bg-[var(--heatmap-4)]';
                       return (
                         <span
                           key={cell.localDate}
-                          title={`${cell.localDate}: ${cell.minutes} min, ${cell.pagesRead} pages`}
+                          title={
+                            cell.level === 0
+                              ? `${cell.localDate}: No reading`
+                              : `${cell.localDate}: ${cell.minutes} min, ${cell.pagesRead} pages`
+                          }
                           className={`block aspect-square w-full rounded-[2px] ${toneClass}`}
                         />
                       );

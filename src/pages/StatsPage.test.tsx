@@ -97,5 +97,10 @@ describe('StatsPage', () => {
     expect(screen.getByText('15 pages read')).toBeInTheDocument();
     expect(screen.getByText('Finished')).toBeInTheDocument();
     expect(await screen.findByText(/1 word\b/i)).toBeInTheDocument();
+
+    const emptyLegend = screen.getByTitle('No reading');
+    expect(emptyLegend.className).toContain('bg-transparent');
+    expect(screen.getByTitle('Goal met (100–149%)').className).toContain('--heatmap-3');
+    expect(screen.getByTitle('150%+ of daily goal').className).toContain('--heatmap-4');
   });
 });

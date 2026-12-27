@@ -662,10 +662,13 @@ export async function handleAuthRequest(
         return jsonResponse({ error: 'Refresh response missing accessToken.' }, 502);
       }
 
-      let claims: VerifiedAmygdalaClaims;
-      try {
-        claims = await verifyJwt(accessToken, baseUrl, projectId);
-      } catch {
+      const [claimsResult, meRes] = await Promise.all([
+        verifyJwt(accessToken, baseUrl, projectId)
+          .then((value) => ({ ok: true as const, value }))
+          .catch(() => ({ ok: false as const })),
+        fetchMeUpstream(fetchImpl, baseUrl, apiKey, accessToken),
+      ]);
+      if (!claimsResult.ok) {
         return jsonResponse(
           {
             error: 'Your session is no longer valid (token failed verification). Please sign in again.',
@@ -675,8 +678,7 @@ export async function handleAuthRequest(
           { 'set-cookie': buildClearRefreshCookieHeader(https) },
         );
       }
-
-      const meRes = await fetchMeUpstream(fetchImpl, baseUrl, apiKey, accessToken);
+      const claims = claimsResult.value;
       if (!meRes.ok || !meRes.user) {
         const errStatus = meRes.status || 401;
         const headers: Record<string, string> = {};
@@ -755,10 +757,13 @@ export async function handleAuthRequest(
         return jsonResponse({ error: 'Missing accessToken.' }, 400);
       }
 
-      let claims: VerifiedAmygdalaClaims;
-      try {
-        claims = await verifyJwt(accessToken, baseUrl, projectId);
-      } catch {
+      const [claimsResult, meRes] = await Promise.all([
+        verifyJwt(accessToken, baseUrl, projectId)
+          .then((value) => ({ ok: true as const, value }))
+          .catch(() => ({ ok: false as const })),
+        fetchMeUpstream(fetchImpl, baseUrl, apiKey, accessToken),
+      ]);
+      if (!claimsResult.ok) {
         return jsonResponse(
           {
             error: 'OAuth access token failed verification. Please sign in again.',
@@ -768,8 +773,7 @@ export async function handleAuthRequest(
           { 'set-cookie': buildClearRefreshCookieHeader(https) },
         );
       }
-
-      const meRes = await fetchMeUpstream(fetchImpl, baseUrl, apiKey, accessToken);
+      const claims = claimsResult.value;
       if (!meRes.ok || !meRes.user) {
         const errStatus = meRes.status || 401;
         const headers: Record<string, string> = {};

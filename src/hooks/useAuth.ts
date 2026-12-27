@@ -45,9 +45,11 @@ import {
   clearOfflineProfile,
   readOfflineProfile,
   saveOfflineProfile,
+  type OfflineProfileSnapshot,
 } from '../lib/offlineProfile';
 import { clearOfflineQueue } from '../lib/offlineQueue';
 import { clearAllCachedPdfs } from '../lib/pdfCache';
+import { clearAllCachedSessions } from '../lib/sessionsApi';
 import { getSupabaseClient } from '../lib/supabase';
 
 export type AuthBridgeStatus =
@@ -96,6 +98,7 @@ export interface AuthState {
   errorCode: string | null;
   notice: string | null;
   isOfflineSession: boolean;
+  verifyingSession: boolean;
   signIn: (email: string, password: string, turnstileToken?: string) => Promise<boolean>;
   signUp: (
     email: string,
@@ -141,9 +144,51 @@ let cachedBootPromise: Promise<{
   oauthMfaChallenge?: OAuthMfaChallengeState | null;
   oauthError: string | null;
   oauthErrorCode: string | null;
+  bootNetworkError?: boolean;
   turnstileRedirectToken: string | null;
   authDraft: PendingAuthDraft | null;
 }> | null = null;
+
+function hasPendingUrlAuthParams(): boolean {
+  if (typeof window === 'undefined') return false;
+  const rawHash = window.location.hash.startsWith('#')
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  const hashParams = new URLSearchParams(rawHash);
+  const searchParams = new URLSearchParams(window.location.search);
+  return (
+    hashParams.has('access_token') ||
+    hashParams.has('refresh_token') ||
+    hashParams.has('auth_error') ||
+    hashParams.has('error_code') ||
+    hashParams.has('mfa_required') ||
+    hashParams.has('mfa_token') ||
+    hashParams.has('turnstile_token') ||
+    hashParams.has('token') ||
+    searchParams.has('auth_error') ||
+    searchParams.has('error_code') ||
+    searchParams.has('reset_token') ||
+    searchParams.has('token')
+  );
+}
+
+function buildOptimisticSession(snapshot: OfflineProfileSnapshot): Session {
+  return {
+    access_token: '',
+    refresh_token: '',
+    expires_in: 0,
+    token_type: 'bearer',
+    user: {
+      id: snapshot.userId,
+      email: snapshot.amygdalaUser.email,
+      aud: 'authenticated',
+      role: 'authenticated',
+      app_metadata: {},
+      user_metadata: { name: snapshot.amygdalaUser.name ?? undefined },
+      created_at: snapshot.savedAt,
+    } as User,
+  } as Session;
+}
 
 function runBootSequenceOnce(currentSupabaseUserId: string | null) {
   if (cachedBootPromise) {
@@ -361,10 +406,12 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
     } | null = null;
     let bootError: string | null = null;
     let bootErrorCode: string | null = null;
+    let bootNetworkError = false;
     try {
       restored = await restoreAmygdalaSession({
         includeBridge: true,
         currentSupabaseUserId,
+        rethrowNetworkError: true,
       });
     } catch (err: unknown) {
       if (
@@ -374,6 +421,11 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
       ) {
         bootError = err.message;
         bootErrorCode = err.code;
+      } else if (
+        err instanceof AmygdalaHttpError &&
+        (err.code === 'NETWORK_ERROR' || err.status === 503)
+      ) {
+        bootNetworkError = true;
       }
     }
     return {
@@ -383,6 +435,7 @@ function runBootSequenceOnce(currentSupabaseUserId: string | null) {
       otpChallenge: null,
       oauthError: bootError,
       oauthErrorCode: bootErrorCode,
+      bootNetworkError,
       turnstileRedirectToken,
       authDraft: turnstileRedirectToken ? rawDraft : null,
     };
@@ -397,9 +450,22 @@ export function resetAuthBootCacheForTests(): void {
 
 export function useAuth(): AuthState {
   const env = getEnvConfig();
-  const [loading, setLoading] = useState<boolean>(env.isConfigured);
-  const [session, setSession] = useState<Session | null>(null);
-  const [amygdalaUser, setAmygdalaUser] = useState<AmygdalaUser | null>(null);
+  const [initialSnap] = useState<OfflineProfileSnapshot | null>(() =>
+    env.isConfigured && !hasPendingUrlAuthParams() ? readOfflineProfile() : null,
+  );
+  const startsOffline =
+    Boolean(initialSnap) && typeof navigator !== 'undefined' && navigator.onLine === false;
+
+  const [loading, setLoading] = useState<boolean>(env.isConfigured && !initialSnap);
+  const [verifyingSession, setVerifyingSession] = useState<boolean>(
+    env.isConfigured && Boolean(initialSnap) && !startsOffline,
+  );
+  const [session, setSession] = useState<Session | null>(() =>
+    initialSnap ? buildOptimisticSession(initialSnap) : null,
+  );
+  const [amygdalaUser, setAmygdalaUser] = useState<AmygdalaUser | null>(() =>
+    initialSnap ? initialSnap.amygdalaUser : null,
+  );
   const [authConfig, setAuthConfig] = useState<AmygdalaConfig>(DEFAULT_CONFIG);
   const [loginFailureCount, setLoginFailureCount] = useState<number>(0);
   const [loginRequiresTurnstile, setLoginRequiresTurnstile] = useState<boolean>(false);
@@ -409,7 +475,9 @@ export function useAuth(): AuthState {
   const [initialTurnstileToken, setInitialTurnstileToken] = useState<string | null>(null);
   const [initialAuthDraft, setInitialAuthDraft] = useState<PendingAuthDraft | null>(null);
 
-  const [bridgeStatus, setBridgeStatus] = useState<AuthBridgeStatus>('idle');
+  const [bridgeStatus, setBridgeStatus] = useState<AuthBridgeStatus>(() =>
+    initialSnap ? 'linked' : 'idle',
+  );
   const [bridgeEmail, setBridgeEmail] = useState<string | null>(null);
   const [bridgeErrorCode, setBridgeErrorCode] = useState<string | null>(null);
   const [bridgeMessage, setBridgeMessage] = useState<string | null>(null);
@@ -417,13 +485,17 @@ export function useAuth(): AuthState {
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [isOfflineSession, setIsOfflineSession] = useState(false);
+  const [isOfflineSession, setIsOfflineSession] = useState(startsOffline);
   const lastLiveCheckRef = useRef<number>(0);
+  const optimisticBootActiveRef = useRef<boolean>(Boolean(initialSnap));
 
   const clearLocalSessionState = useCallback(async () => {
+    optimisticBootActiveRef.current = false;
+    setVerifyingSession(false);
     setMemoryAccessToken(null);
     clearOfflineProfile();
     clearAllCachedBooks();
+    clearAllCachedSessions();
     await clearAllCachedPdfs().catch(() => null);
     if (env.isConfigured) {
       const supabase = getSupabaseClient();
@@ -547,6 +619,7 @@ export function useAuth(): AuthState {
           return;
         }
         if (boot.restored) {
+          optimisticBootActiveRef.current = false;
           lastLiveCheckRef.current = Date.now();
           setIsOfflineSession(false);
           setAmygdalaUser(boot.restored.user);
@@ -566,51 +639,49 @@ export function useAuth(): AuthState {
           } else {
             await syncSupabaseSession();
           }
-        } else if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-          // Offline-first fallback: allow reading locally cached IndexedDB PDFs when genuinely offline.
+          if (mounted) {
+            setVerifyingSession(false);
+          }
+        } else if (
+          boot.bootNetworkError ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false)
+        ) {
+          // Offline-first fallback: allow reading locally cached IndexedDB PDFs when offline or unreachable.
           // Live Amygdala verification runs immediately as soon as the browser reconnects.
+          optimisticBootActiveRef.current = false;
           const offlineSnap = readOfflineProfile();
           if (offlineSnap) {
             setIsOfflineSession(true);
             setAmygdalaUser(offlineSnap.amygdalaUser);
             setBridgeStatus('linked');
-            setSession({
-              access_token: '',
-              refresh_token: '',
-              expires_in: 0,
-              token_type: 'bearer',
-              user: {
-                id: offlineSnap.userId,
-                email: offlineSnap.amygdalaUser.email,
-                aud: 'authenticated',
-                role: 'authenticated',
-                app_metadata: {},
-                user_metadata: { name: offlineSnap.amygdalaUser.name ?? undefined },
-                created_at: offlineSnap.savedAt,
-              } as User,
-            } as Session);
+            setSession(buildOptimisticSession(offlineSnap));
           } else {
-            await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
-            setSession(null);
+            await clearLocalSessionState();
+          }
+          if (mounted) {
+            setVerifyingSession(false);
           }
         } else {
-          await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
-          setSession(null);
+          await clearLocalSessionState();
         }
         if (mounted) {
           setLoading(false);
+          setVerifyingSession(false);
         }
       })
       .catch((err: unknown) => {
         if (!mounted) return;
+        optimisticBootActiveRef.current = false;
         setError(err instanceof Error ? err.message : 'Unable to initialize session.');
         setLoading(false);
+        setVerifyingSession(false);
       });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!mounted) return;
+      if (nextSession === null && optimisticBootActiveRef.current) return;
       setSession(nextSession);
     });
 
@@ -621,12 +692,12 @@ export function useAuth(): AuthState {
     };
   }, [applyBridgeResult, clearLocalSessionState, env.isConfigured, syncSupabaseSession]);
 
-  // Keep non-secret display profile cached for offline reading resume only when online & linked.
+  // Keep non-secret display profile cached for offline reading resume only when online & verified.
   useEffect(() => {
-    if (!env.isConfigured || isOfflineSession || !amygdalaUser || !session?.user?.id) return;
+    if (!env.isConfigured || isOfflineSession || verifyingSession || !amygdalaUser || !session?.user?.id) return;
     if (bridgeStatus !== 'linked') return;
     saveOfflineProfile(session.user.id, amygdalaUser);
-  }, [amygdalaUser, bridgeStatus, env.isConfigured, isOfflineSession, session?.user?.id]);
+  }, [amygdalaUser, bridgeStatus, env.isConfigured, isOfflineSession, session?.user?.id, verifyingSession]);
 
   // Live session & profile validation against Amygdala GET /v1/auth/me on tab focus/visibility return.
   useEffect(() => {
@@ -636,6 +707,7 @@ export function useAuth(): AuthState {
 
     let cancelled = false;
     const validateLiveSession = () => {
+      if (verifyingSession) return;
       if (document.visibilityState === 'hidden') return;
       if (isSessionExpired()) {
         void clearLocalSessionState();
@@ -710,7 +782,7 @@ export function useAuth(): AuthState {
       window.removeEventListener('online', onOnlineReconnect);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [amygdalaUser, applyBridgeResult, clearLocalSessionState, env.isConfigured, isOfflineSession, session?.user?.id]);
+  }, [amygdalaUser, applyBridgeResult, clearLocalSessionState, env.isConfigured, isOfflineSession, session?.user?.id, verifyingSession]);
 
   const clearMessages = useCallback(() => {
     setError(null);
@@ -1150,6 +1222,7 @@ export function useAuth(): AuthState {
       clearOfflineQueue(session.user.id);
     }
     clearAllCachedBooks();
+    clearAllCachedSessions();
     await clearAllCachedPdfs();
     await logoutFromAmygdala();
     setMemoryAccessToken(null);
@@ -1177,6 +1250,7 @@ export function useAuth(): AuthState {
       clearOfflineQueue(session.user.id);
     }
     clearAllCachedBooks();
+    clearAllCachedSessions();
     await clearAllCachedPdfs();
     setMemoryAccessToken(null);
     setAmygdalaUser(null);
@@ -1215,6 +1289,7 @@ export function useAuth(): AuthState {
     errorCode,
     notice,
     isOfflineSession,
+    verifyingSession,
     signIn,
     signUp,
     verifyWithPopup,

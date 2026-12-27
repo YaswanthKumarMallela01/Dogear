@@ -28,6 +28,24 @@ function sessionsCacheKey(userId: string): string {
   return `dogear:sessions_cache:${userId}`;
 }
 
+export function clearAllCachedSessions(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith('dogear:sessions_cache:')) {
+        keysToRemove.push(key);
+      }
+    }
+    for (const key of keysToRemove) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage cleanup issues.
+  }
+}
+
 export function readCachedSessions(userId: string): ReadingSession[] {
   if (typeof window === 'undefined' || !window.localStorage) return [];
   try {

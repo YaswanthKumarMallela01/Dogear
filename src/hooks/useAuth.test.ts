@@ -26,6 +26,7 @@ describe('useAuth same-tab verification return', () => {
     resetAuthBootCacheForTests();
     window.history.replaceState(null, '', '/');
     window.sessionStorage.clear();
+    window.localStorage.clear();
     vi.restoreAllMocks();
   });
 
@@ -401,5 +402,74 @@ describe('useAuth same-tab verification return', () => {
     });
     expect(result.current.amygdalaUser?.email).toBe('reader@example.com');
     expect(result.current.otpChallenge).toBeNull();
+  });
+
+  it('renders cached profile immediately while verifying live and wipes state if revoked', async () => {
+    vi.spyOn(envModule, 'getEnvConfig').mockReturnValue({
+      supabaseUrl: 'https://proj.supabase.co',
+      supabaseAnonKey: 'anon_test',
+      isConfigured: true,
+    });
+    const mockSb = makeMockSupabase();
+    vi.spyOn(supabaseModule, 'getSupabaseClient').mockReturnValue(
+      mockSb as unknown as ReturnType<typeof supabaseModule.getSupabaseClient>,
+    );
+
+    window.localStorage.setItem(
+      'dogear:offline_profile:v1',
+      JSON.stringify({
+        userId: 'sb_cached',
+        amygdalaUser: {
+          id: 'amyg_cached',
+          email: 'cached@example.com',
+          name: 'Yaswanth',
+          email_verified: true,
+          mfa_enabled: false,
+        },
+        savedAt: '2026-12-27T10:00:00.000Z',
+      }),
+    );
+    window.localStorage.setItem('dogear:books_cache:sb_cached', '[{"id":"b1"}]');
+    window.localStorage.setItem('dogear:sessions_cache:sb_cached', '[{"id":"s1"}]');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input.toString();
+        if (url === '/api/auth/config') {
+          return new Response(JSON.stringify({ appName: 'Amygdala', turnstileSiteKey: 'k' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url === '/api/auth/refresh') {
+          await new Promise((r) => setTimeout(r, 25));
+          return new Response(
+            JSON.stringify({
+              error: 'Your session has been revoked by Amygdala. Please sign in again.',
+              code: 'SESSION_REVOKED',
+            }),
+            { status: 401, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      }),
+    );
+
+    const { result } = renderHook(() => useAuth());
+
+    // Instant cached paint without blocking on Render round-trip.
+    expect(result.current.loading).toBe(false);
+    expect(result.current.verifyingSession).toBe(true);
+    expect(result.current.amygdalaUser?.name).toBe('Yaswanth');
+
+    await waitFor(() => {
+      expect(result.current.verifyingSession).toBe(false);
+    });
+    expect(result.current.amygdalaUser).toBeNull();
+    expect(result.current.errorCode).toBe('SESSION_REVOKED');
+    expect(window.localStorage.getItem('dogear:offline_profile:v1')).toBeNull();
+    expect(window.localStorage.getItem('dogear:books_cache:sb_cached')).toBeNull();
+    expect(window.localStorage.getItem('dogear:sessions_cache:sb_cached')).toBeNull();
   });
 });

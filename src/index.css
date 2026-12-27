@@ -12,6 +12,10 @@
   --border-subtle: #e2ddd2;
   --accent-primary: #7c4a2d;
   --accent-soft: #efe3d8;
+  --heatmap-1: #ebd9c7;
+  --heatmap-2: #cc9d76;
+  --heatmap-3: #965b36;
+  --heatmap-4: #5a311a;
   --page-paper: #ffffff;
   --page-filter: none;
   --page-edge-border: rgb(0 0 0 / 0.08);
@@ -38,6 +42,10 @@
   --border-subtle: #d6c5a9;
   --accent-primary: #824926;
   --accent-soft: #e4d2b8;
+  --heatmap-1: #e5cfb7;
+  --heatmap-2: #c49267;
+  --heatmap-3: #8e512c;
+  --heatmap-4: #522b15;
   --page-paper: #f6ecd7;
   --page-filter: sepia(0.24) brightness(0.97) contrast(0.98);
   --page-edge-border: rgb(59 46 32 / 0.12);
@@ -64,6 +72,10 @@
   --border-subtle: #36322c;
   --accent-primary: #d18f62;
   --accent-soft: #35271e;
+  --heatmap-1: #452e20;
+  --heatmap-2: #754a2e;
+  --heatmap-3: #b07043;
+  --heatmap-4: #e0a679;
   --page-paper: #24221f;
   --page-filter: invert(0.855) hue-rotate(180deg) sepia(0.12) brightness(0.93) contrast(0.98);
   --page-edge-border: rgb(255 245 225 / 0.1);

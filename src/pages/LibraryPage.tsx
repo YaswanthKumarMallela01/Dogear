@@ -59,6 +59,7 @@ interface LibraryPageProps {
   user: User;
   amygdalaUser?: AmygdalaUser | null;
   isOffline?: boolean;
+  verifyingSession?: boolean;
   theme?: ReaderTheme;
   onThemeChange?: (nextTheme: ReaderTheme, persist?: boolean) => void;
   onOpenBook: (book: BookWithProgress) => void;
@@ -72,6 +73,7 @@ export function LibraryPage({
   user,
   amygdalaUser = null,
   isOffline = false,
+  verifyingSession = false,
   theme = 'day',
   onThemeChange,
   onOpenBook,
@@ -162,8 +164,13 @@ export function LibraryPage({
       if (active) setCachedIds(ids);
     });
 
-    // When offline, stay calmly on cached IndexedDB books & cached streak without firing failing requests.
-    if (isOffline || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    // When offline or while Amygdala is still live-verifying the session, render cached data immediately
+    // without firing remote Supabase queries yet.
+    if (
+      verifyingSession ||
+      isOffline ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ) {
       return () => {
         active = false;
       };
@@ -212,13 +219,14 @@ export function LibraryPage({
     return () => {
       active = false;
     };
-  }, [isOffline, onThemeChange, user.id]);
+  }, [isOffline, onThemeChange, user.id, verifyingSession]);
 
   // Progressive PWA install listener + automatic offline queue flush on reconnect.
   useEffect(() => {
     const unsubscribeInstall = subscribeInstallPrompt(setCanInstallPwa);
 
     const flushPending = () => {
+      if (verifyingSession) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (getOfflineQueueCount(user.id) === 0) return;
       void flushOfflineQueue({
@@ -247,6 +255,7 @@ export function LibraryPage({
     const handleOnline = () => {
       setBrowserOffline(false);
       setError(null);
+      if (verifyingSession) return;
       flushPending();
       void fetchBooksWithProgress(user.id)
         .then((items) => {
@@ -271,7 +280,7 @@ export function LibraryPage({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [user.id]);
+  }, [user.id, verifyingSession]);
 
   const showOfflineBadge = isOffline || browserOffline;
 
@@ -429,19 +438,12 @@ export function LibraryPage({
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-3.5 sm:px-6">
-        <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+        <div className="mb-3.5 grid grid-cols-1 gap-2.5 sm:gap-3 lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-4">
+          <div className="min-w-0 lg:justify-self-start">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="font-serif text-xl font-medium tracking-tight text-[var(--text-primary)] sm:text-2xl">
                 {firstName ? `${greeting}, ${firstName}` : greeting}
               </h1>
-              {books.length > 0 && (
-                <span className="text-[11px] text-[var(--text-secondary)]">
-                  {books.length} {books.length === 1 ? 'book' : 'books'}
-                  {completedCount > 0 ? ` · ${completedCount} finished` : ''}
-                  {inProgressCount > 0 ? ` · ${inProgressCount} reading` : ''}
-                </span>
-              )}
               {showOfflineBadge && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--warn-text)]">
                   <WifiOff className="h-2.5 w-2.5" aria-hidden="true" />
@@ -459,7 +461,37 @@ export function LibraryPage({
           </div>
 
           {books.length > 0 && (
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              aria-label="Bookshelf summary"
+              className="inline-flex w-fit items-center gap-2.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-1.5 text-xs tabular-nums shadow-2xs lg:justify-self-center"
+            >
+              <span className="text-[var(--text-secondary)]">
+                <span className="font-semibold text-[var(--text-primary)]">{books.length}</span>{' '}
+                {books.length === 1 ? 'book' : 'books'}
+              </span>
+              {completedCount > 0 && (
+                <>
+                  <span className="h-3 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1.5 text-[var(--success-text)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" aria-hidden="true" />
+                    <span className="font-semibold">{completedCount}</span> finished
+                  </span>
+                </>
+              )}
+              {inProgressCount > 0 && (
+                <>
+                  <span className="h-3 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1.5 text-[var(--accent-primary)]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)]" aria-hidden="true" />
+                    <span className="font-semibold">{inProgressCount}</span> reading
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          {books.length > 0 && (
+            <div className="flex shrink-0 items-center gap-1.5 lg:justify-self-end">
               <div className="relative flex-1 sm:w-44 sm:flex-none">
                 <Search
                   className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-secondary)]"
