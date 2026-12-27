@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { BookOpen, Flame, Loader2, LogOut, Plus, RefreshCw, Search, ShieldCheck, Trophy } from 'lucide-react';
+import { BookOpen, Download, Flame, Loader2, LogOut, Plus, RefreshCw, Search, ShieldCheck, Trophy, WifiOff } from 'lucide-react';
 import type { AmygdalaUser } from '../lib/amygdalaClient';
 import {
   filterAndSortBooks,
@@ -25,8 +25,15 @@ import {
   writeCachedBooks,
   type BookWithProgress,
 } from '../lib/libraryApi';
+import { flushOfflineQueue, getOfflineQueueCount } from '../lib/offlineQueue';
 import { getCachedBookIds } from '../lib/pdfCache';
-import { fetchReadingSessions } from '../lib/sessionsApi';
+import { saveBookProgress } from '../lib/progressApi';
+import {
+  isInstallPromptAvailable,
+  subscribeInstallPrompt,
+  triggerPwaInstall,
+} from '../lib/pwa';
+import { fetchReadingSessions, recordReadingSessionDelta } from '../lib/sessionsApi';
 import { createDefaultUserSettings, fetchUserSettings } from '../lib/settingsApi';
 import { BookCard } from '../components/library/BookCard';
 import { StorageMeter } from '../components/library/StorageMeter';
@@ -51,6 +58,7 @@ const UploadBookModal = lazy(() =>
 interface LibraryPageProps {
   user: User;
   amygdalaUser?: AmygdalaUser | null;
+  isOffline?: boolean;
   theme?: ReaderTheme;
   onThemeChange?: (nextTheme: ReaderTheme, persist?: boolean) => void;
   onOpenBook: (book: BookWithProgress) => void;
@@ -63,6 +71,7 @@ interface LibraryPageProps {
 export function LibraryPage({
   user,
   amygdalaUser = null,
+  isOffline = false,
   theme = 'day',
   onThemeChange,
   onOpenBook,
@@ -81,6 +90,11 @@ export function LibraryPage({
   const [loading, setLoading] = useState(() => readCachedBooks(user.id).length === 0);
   const [error, setError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [pendingSyncCount, setPendingSyncCount] = useState(() => getOfflineQueueCount(user.id));
+  const [canInstallPwa, setCanInstallPwa] = useState(() => isInstallPromptAvailable());
+  const [browserOffline, setBrowserOffline] = useState(
+    () => typeof navigator !== 'undefined' && navigator.onLine === false,
+  );
 
   const [filterStatus, setFilterStatus] = useState<BookshelfFilterStatus>('all');
   const [activeCollection, setActiveCollection] = useState<string | null>(null);
@@ -172,6 +186,57 @@ export function LibraryPage({
       active = false;
     };
   }, [onThemeChange, user.id]);
+
+  // Progressive PWA install listener + automatic offline queue flush on reconnect.
+  useEffect(() => {
+    const unsubscribeInstall = subscribeInstallPrompt(setCanInstallPwa);
+
+    const flushPending = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (getOfflineQueueCount(user.id) === 0) return;
+      void flushOfflineQueue({
+        userId: user.id,
+        sendProgress: async (entry) => {
+          await saveBookProgress({
+            userId: user.id,
+            bookId: entry.bookId,
+            currentPage: entry.currentPage,
+          });
+        },
+        sendSession: async (entry) => {
+          await recordReadingSessionDelta({
+            userId: user.id,
+            bookId: entry.bookId,
+            localDate: entry.localDate,
+            deltaSeconds: entry.deltaSeconds,
+            deltaPages: entry.deltaPages,
+          });
+        },
+      }).then((res) => {
+        setPendingSyncCount(res.remaining);
+      });
+    };
+
+    const handleOnline = () => {
+      setBrowserOffline(false);
+      flushPending();
+    };
+    const handleOffline = () => {
+      setBrowserOffline(true);
+      setPendingSyncCount(getOfflineQueueCount(user.id));
+    };
+
+    flushPending();
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      unsubscribeInstall();
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [user.id]);
+
+  const showOfflineBadge = isOffline || browserOffline;
 
   const allCollections = useMemo(() => getAllCollectionNames(collectionsMap), [collectionsMap]);
   const visibleBooks = useMemo(
@@ -285,6 +350,17 @@ export function LibraryPage({
               <span>Upload PDF</span>
             </button>
 
+            {canInstallPwa && (
+              <button
+                type="button"
+                onClick={() => void triggerPwaInstall()}
+                className="inline-flex h-8.5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--accent-primary)] transition hover:bg-[var(--accent-soft)]"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Install</span>
+              </button>
+            )}
+
             {amygdalaUser && onUpdateProfileName && onDeleteAccount && (
               <button
                 type="button"
@@ -317,24 +393,38 @@ export function LibraryPage({
             </h1>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{welcomeSubtitle}</p>
           </div>
-          {books.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
-              <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[var(--text-secondary)]">
-                {books.length} {books.length === 1 ? 'book' : 'books'}
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+            {showOfflineBadge && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2.5 py-0.5 text-[var(--warn-text)]">
+                <WifiOff className="h-3 w-3" aria-hidden="true" />
+                Offline · cached books ready
               </span>
-              {completedCount > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--success-border)] bg-[var(--success-bg)] px-2.5 py-0.5 text-[var(--success-text)]">
-                  <Trophy className="h-3 w-3" aria-hidden="true" />
-                  {completedCount} finished
+            )}
+            {!showOfflineBadge && pendingSyncCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[var(--text-secondary)]">
+                <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />
+                {pendingSyncCount} syncing
+              </span>
+            )}
+            {books.length > 0 && (
+              <>
+                <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[var(--text-secondary)]">
+                  {books.length} {books.length === 1 ? 'book' : 'books'}
                 </span>
-              )}
-              {inProgressCount > 0 && (
-                <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[var(--accent-primary)]">
-                  {inProgressCount} reading
-                </span>
-              )}
-            </div>
-          )}
+                {completedCount > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-[var(--success-border)] bg-[var(--success-bg)] px-2.5 py-0.5 text-[var(--success-text)]">
+                    <Trophy className="h-3 w-3" aria-hidden="true" />
+                    {completedCount} finished
+                  </span>
+                )}
+                {inProgressCount > 0 && (
+                  <span className="rounded-full border border-[var(--border-subtle)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[var(--accent-primary)]">
+                    {inProgressCount} reading
+                  </span>
+                )}
+              </>
+            )}
+          </div>
         </div>
 
         {lastEditUndo && (

@@ -1,4 +1,5 @@
 import type { ReadingProgress } from '../types/domain';
+import { enqueueOfflineProgress, isLikelyNetworkError } from './offlineQueue';
 import { getSupabaseClient } from './supabase';
 
 interface ReadingProgressRow {
@@ -43,27 +44,51 @@ export async function saveBookProgress(params: {
   bookId: string;
   currentPage: number;
 }): Promise<ReadingProgress> {
-  const supabase = getSupabaseClient();
   const clampedPage = Math.max(1, Math.floor(params.currentPage));
   const nowIso = new Date().toISOString();
+  const offlineFallback: ReadingProgress = {
+    id: `offline-${params.bookId}`,
+    userId: params.userId,
+    bookId: params.bookId,
+    currentPage: clampedPage,
+    lastReadAt: nowIso,
+  };
 
-  const { data, error } = await supabase
-    .from('reading_progress')
-    .upsert(
-      {
-        user_id: params.userId,
-        book_id: params.bookId,
-        current_page: clampedPage,
-        last_read_at: nowIso,
-      },
-      { onConflict: 'user_id,book_id' },
-    )
-    .select('*')
-    .single();
-
-  if (error || !data) {
-    throw new Error(`Could not save reading progress: ${error?.message ?? 'Unknown error'}`);
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    enqueueOfflineProgress(params.userId, params.bookId, clampedPage);
+    return offlineFallback;
   }
 
-  return mapProgressRow(data as ReadingProgressRow);
+  try {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase
+      .from('reading_progress')
+      .upsert(
+        {
+          user_id: params.userId,
+          book_id: params.bookId,
+          current_page: clampedPage,
+          last_read_at: nowIso,
+        },
+        { onConflict: 'user_id,book_id' },
+      )
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      if (isLikelyNetworkError(error?.message)) {
+        enqueueOfflineProgress(params.userId, params.bookId, clampedPage);
+        return offlineFallback;
+      }
+      throw new Error(`Could not save reading progress: ${error?.message ?? 'Unknown error'}`);
+    }
+
+    return mapProgressRow(data as ReadingProgressRow);
+  } catch (err: unknown) {
+    if (isLikelyNetworkError(err)) {
+      enqueueOfflineProgress(params.userId, params.bookId, clampedPage);
+      return offlineFallback;
+    }
+    throw err;
+  }
 }

@@ -41,6 +41,12 @@ import { offerBrowserPasswordSave } from '../lib/credentialManager';
 import { getEnvConfig } from '../lib/env';
 import { clearAllCachedBooks } from '../lib/libraryApi';
 import { extractUrlAuthParams, type InitialUrlAuthState } from '../lib/oauthCallback';
+import {
+  clearOfflineProfile,
+  readOfflineProfile,
+  saveOfflineProfile,
+} from '../lib/offlineProfile';
+import { clearOfflineQueue } from '../lib/offlineQueue';
 import { clearAllCachedPdfs } from '../lib/pdfCache';
 import { getSupabaseClient } from '../lib/supabase';
 
@@ -89,6 +95,7 @@ export interface AuthState {
   error: string | null;
   errorCode: string | null;
   notice: string | null;
+  isOfflineSession: boolean;
   signIn: (email: string, password: string, turnstileToken?: string) => Promise<boolean>;
   signUp: (
     email: string,
@@ -410,10 +417,12 @@ export function useAuth(): AuthState {
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [isOfflineSession, setIsOfflineSession] = useState(false);
   const lastLiveCheckRef = useRef<number>(0);
 
   const clearLocalSessionState = useCallback(async () => {
     setMemoryAccessToken(null);
+    clearOfflineProfile();
     clearAllCachedBooks();
     await clearAllCachedPdfs().catch(() => null);
     if (env.isConfigured) {
@@ -422,6 +431,7 @@ export function useAuth(): AuthState {
     }
     setAmygdalaUser(null);
     setSession(null);
+    setIsOfflineSession(false);
     setOtpChallenge(null);
     setOAuthMfaChallenge(null);
     setBridgeStatus('idle');
@@ -538,6 +548,7 @@ export function useAuth(): AuthState {
         }
         if (boot.restored) {
           lastLiveCheckRef.current = Date.now();
+          setIsOfflineSession(false);
           setAmygdalaUser(boot.restored.user);
           if (boot.restored.bridge) {
             await applyBridgeResult(boot.restored.bridge);
@@ -554,6 +565,33 @@ export function useAuth(): AuthState {
             }
           } else {
             await syncSupabaseSession();
+          }
+        } else if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          // Offline-first fallback: allow reading locally cached IndexedDB PDFs when genuinely offline.
+          // Live Amygdala verification runs immediately as soon as the browser reconnects.
+          const offlineSnap = readOfflineProfile();
+          if (offlineSnap) {
+            setIsOfflineSession(true);
+            setAmygdalaUser(offlineSnap.amygdalaUser);
+            setBridgeStatus('linked');
+            setSession({
+              access_token: '',
+              refresh_token: '',
+              expires_in: 0,
+              token_type: 'bearer',
+              user: {
+                id: offlineSnap.userId,
+                email: offlineSnap.amygdalaUser.email,
+                aud: 'authenticated',
+                role: 'authenticated',
+                app_metadata: {},
+                user_metadata: { name: offlineSnap.amygdalaUser.name ?? undefined },
+                created_at: offlineSnap.savedAt,
+              } as User,
+            } as Session);
+          } else {
+            await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
+            setSession(null);
           }
         } else {
           await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
@@ -582,6 +620,13 @@ export function useAuth(): AuthState {
       subscription.unsubscribe();
     };
   }, [applyBridgeResult, clearLocalSessionState, env.isConfigured, syncSupabaseSession]);
+
+  // Keep non-secret display profile cached for offline reading resume only when online & linked.
+  useEffect(() => {
+    if (!env.isConfigured || isOfflineSession || !amygdalaUser || !session?.user?.id) return;
+    if (bridgeStatus !== 'linked') return;
+    saveOfflineProfile(session.user.id, amygdalaUser);
+  }, [amygdalaUser, bridgeStatus, env.isConfigured, isOfflineSession, session?.user?.id]);
 
   // Live session & profile validation against Amygdala GET /v1/auth/me on tab focus/visibility return.
   useEffect(() => {
@@ -618,15 +663,54 @@ export function useAuth(): AuthState {
       }
     };
 
+    const onOnlineReconnect = () => {
+      if (isOfflineSession) {
+        void restoreAmygdalaSession({
+          includeBridge: true,
+          currentSupabaseUserId: session?.user?.id ?? null,
+        })
+          .then(async (restored) => {
+            if (cancelled) return;
+            if (!restored) {
+              await clearLocalSessionState();
+              setError('Your session expired while offline. Please sign in again.');
+              setErrorCode(AMYGDALA_ERROR_CODES.SESSION_REVOKED);
+              return;
+            }
+            setIsOfflineSession(false);
+            setAmygdalaUser(restored.user);
+            if (restored.bridge) {
+              await applyBridgeResult(restored.bridge);
+            }
+          })
+          .catch(async (err: unknown) => {
+            if (cancelled) return;
+            if (
+              err instanceof AmygdalaHttpError &&
+              (err.code === AMYGDALA_ERROR_CODES.USER_BLOCKED ||
+                err.code === AMYGDALA_ERROR_CODES.SESSION_REVOKED)
+            ) {
+              await clearLocalSessionState();
+              setError(err.message);
+              setErrorCode(err.code);
+            }
+          });
+      } else {
+        validateLiveSession();
+      }
+    };
+
     window.addEventListener('focus', validateLiveSession);
+    window.addEventListener('online', onOnlineReconnect);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       cancelled = true;
       window.removeEventListener('focus', validateLiveSession);
+      window.removeEventListener('online', onOnlineReconnect);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [amygdalaUser, clearLocalSessionState, env.isConfigured]);
+  }, [amygdalaUser, applyBridgeResult, clearLocalSessionState, env.isConfigured, isOfflineSession, session?.user?.id]);
 
   const clearMessages = useCallback(() => {
     setError(null);
@@ -1061,11 +1145,16 @@ export function useAuth(): AuthState {
     setNotice(null);
     setOtpChallenge(null);
     setOAuthMfaChallenge(null);
+    clearOfflineProfile();
+    if (session?.user?.id) {
+      clearOfflineQueue(session.user.id);
+    }
     clearAllCachedBooks();
     await clearAllCachedPdfs();
     await logoutFromAmygdala();
     setMemoryAccessToken(null);
     setAmygdalaUser(null);
+    setIsOfflineSession(false);
     setBridgeStatus('idle');
     setBridgeEmail(null);
     setBridgeErrorCode(null);
@@ -1079,14 +1168,19 @@ export function useAuth(): AuthState {
     const supabase = getSupabaseClient();
     await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
     setSession(null);
-  }, [env.isConfigured]);
+  }, [env.isConfigured, session]);
 
   const deleteAccount = useCallback(async (): Promise<void> => {
     await deleteAmygdalaAccount();
+    clearOfflineProfile();
+    if (session?.user?.id) {
+      clearOfflineQueue(session.user.id);
+    }
     clearAllCachedBooks();
     await clearAllCachedPdfs();
     setMemoryAccessToken(null);
     setAmygdalaUser(null);
+    setIsOfflineSession(false);
     setBridgeStatus('idle');
     setBridgeEmail(null);
     setBridgeErrorCode(null);
@@ -1097,7 +1191,7 @@ export function useAuth(): AuthState {
       await supabase.auth.signOut({ scope: 'local' }).catch(() => null);
     }
     setSession(null);
-  }, [env.isConfigured]);
+  }, [env.isConfigured, session]);
 
   return {
     isConfigured: env.isConfigured,
@@ -1120,6 +1214,7 @@ export function useAuth(): AuthState {
     error,
     errorCode,
     notice,
+    isOfflineSession,
     signIn,
     signUp,
     verifyWithPopup,

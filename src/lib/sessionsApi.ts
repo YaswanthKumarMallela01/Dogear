@@ -1,4 +1,5 @@
 import type { ReadingSession } from '../types/domain';
+import { enqueueOfflineSessionDelta, isLikelyNetworkError } from './offlineQueue';
 import { getSupabaseClient } from './supabase';
 
 interface ReadingSessionRow {
@@ -49,43 +50,64 @@ export async function recordReadingSessionDelta(params: {
   const safePages = Math.max(0, Math.floor(params.deltaPages));
   if (safeSeconds === 0 && safePages === 0) return;
 
-  const supabase = getSupabaseClient();
-
-  const { error: rpcError } = await supabase.rpc('increment_reading_session', {
-    p_book_id: params.bookId,
-    p_local_date: params.localDate,
-    p_seconds: safeSeconds,
-    p_pages: safePages,
-  });
-
-  if (!rpcError) return;
-
-  // Fallback if RPC migration hasn't been applied yet.
-  const { data: existing, error: fetchError } = await supabase
-    .from('reading_sessions')
-    .select('*')
-    .eq('user_id', params.userId)
-    .eq('book_id', params.bookId)
-    .eq('local_date', params.localDate)
-    .maybeSingle();
-
-  if (fetchError) {
-    throw new Error(`Could not update reading session: ${fetchError.message}`);
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    enqueueOfflineSessionDelta({ ...params, deltaSeconds: safeSeconds, deltaPages: safePages });
+    return;
   }
 
-  const prev = existing as ReadingSessionRow | null;
-  const { error: upsertError } = await supabase.from('reading_sessions').upsert(
-    {
-      user_id: params.userId,
-      book_id: params.bookId,
-      local_date: params.localDate,
-      active_seconds: (prev ? Number(prev.active_seconds) : 0) + safeSeconds,
-      pages_read: (prev ? Number(prev.pages_read) : 0) + safePages,
-    },
-    { onConflict: 'user_id,book_id,local_date' },
-  );
+  try {
+    const supabase = getSupabaseClient();
 
-  if (upsertError) {
-    throw new Error(`Could not save reading session: ${upsertError.message}`);
+    const { error: rpcError } = await supabase.rpc('increment_reading_session', {
+      p_book_id: params.bookId,
+      p_local_date: params.localDate,
+      p_seconds: safeSeconds,
+      p_pages: safePages,
+    });
+
+    if (!rpcError) return;
+
+    // Fallback if RPC migration hasn't been applied yet.
+    const { data: existing, error: fetchError } = await supabase
+      .from('reading_sessions')
+      .select('*')
+      .eq('user_id', params.userId)
+      .eq('book_id', params.bookId)
+      .eq('local_date', params.localDate)
+      .maybeSingle();
+
+    if (fetchError) {
+      if (isLikelyNetworkError(fetchError.message)) {
+        enqueueOfflineSessionDelta({ ...params, deltaSeconds: safeSeconds, deltaPages: safePages });
+        return;
+      }
+      throw new Error(`Could not update reading session: ${fetchError.message}`);
+    }
+
+    const prev = existing as ReadingSessionRow | null;
+    const { error: upsertError } = await supabase.from('reading_sessions').upsert(
+      {
+        user_id: params.userId,
+        book_id: params.bookId,
+        local_date: params.localDate,
+        active_seconds: (prev ? Number(prev.active_seconds) : 0) + safeSeconds,
+        pages_read: (prev ? Number(prev.pages_read) : 0) + safePages,
+      },
+      { onConflict: 'user_id,book_id,local_date' },
+    );
+
+    if (upsertError) {
+      if (isLikelyNetworkError(upsertError.message)) {
+        enqueueOfflineSessionDelta({ ...params, deltaSeconds: safeSeconds, deltaPages: safePages });
+        return;
+      }
+      throw new Error(`Could not save reading session: ${upsertError.message}`);
+    }
+  } catch (err: unknown) {
+    if (isLikelyNetworkError(err)) {
+      enqueueOfflineSessionDelta({ ...params, deltaSeconds: safeSeconds, deltaPages: safePages });
+      return;
+    }
+    throw err;
   }
 }

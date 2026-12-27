@@ -176,6 +176,7 @@ export function App() {
       <LibraryPage
         user={auth.user}
         amygdalaUser={auth.amygdalaUser}
+        isOffline={auth.isOfflineSession}
         theme={theme}
         onThemeChange={(next, persist = true) => void handleThemeChange(next, persist)}
         onOpenBook={(book) => {

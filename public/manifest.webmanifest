@@ -1,0 +1,18 @@
+{
+  "name": "Dogear — Calm PDF Book Reader",
+  "short_name": "Dogear",
+  "description": "Turn your PDF books into a realistic page-turning book and build a daily reading habit.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8f6f1",
+  "theme_color": "#7c4a2d",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
