@@ -106,7 +106,7 @@ export function LibraryPage({
   const [filterStatus, setFilterStatus] = useState<BookshelfFilterStatus>('all');
   const [activeCollection, setActiveCollection] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<BookshelfSortOption>('last_read');
+  const [sortBy, setSortBy] = useState<BookshelfSortOption>('recent_added');
 
   const [showUpload, setShowUpload] = useState(false);
   const [showAccountModal, setShowAccountModal] = useState(false);
@@ -519,8 +519,8 @@ export function LibraryPage({
                 onChange={(e) => setSortBy(e.target.value as BookshelfSortOption)}
                 className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
               >
-                <option value="last_read">Last read</option>
                 <option value="recent_added">Added</option>
+                <option value="last_read">Last read</option>
                 <option value="title_asc">A–Z</option>
                 <option value="progress_desc">Progress</option>
               </select>
